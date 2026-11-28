@@ -10,6 +10,7 @@ import { BookingDetailSheet } from "./booking-detail-sheet";
 import { BookingFilters, INITIAL_FILTERS, type BookingFilterState } from "./booking-filters";
 import { BookingsTable } from "./bookings-table";
 import { CheckinDialog } from "./checkin-dialog";
+import { ChangeRoomDialog } from "./change-room-dialog";
 import { CreateBookingDialog } from "./create-booking-dialog";
 import { InvoiceDialog } from "./invoice-dialog";
 import type { BillingSummary, Booking, CreateBookingForm } from "./types";
@@ -22,6 +23,7 @@ export function BookingsConsole() {
   const [filters, setFilters] = useState<BookingFilterState>(INITIAL_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkinTarget, setCheckinTarget] = useState<Booking | null>(null);
+  const [roomChangeTarget, setRoomChangeTarget] = useState<Booking | null>(null);
   const [invoice, setInvoice] = useState<{ summary: BillingSummary; kind: DocumentKind } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   // Set while check-in is open straight after creating a reservation: what was entered, so Back can restore it.
@@ -107,7 +109,7 @@ export function BookingsConsole() {
         welcome={bookingsQuery.data?.welcome}
         roomLevels={bookingsQuery.data?.room_levels}
         onClose={() => setSelectedId(null)}
-        onManageCheckin={setCheckinTarget}
+        onManageCheckin={(target) => (target.status === "CHECKED_IN" ? setRoomChangeTarget(target) : setCheckinTarget(target))}
         onOpenInvoice={(summary, kind) => setInvoice({ summary, kind })}
       />
       <CheckinDialog
@@ -116,6 +118,7 @@ export function BookingsConsole() {
         backBusy={discard.isPending}
         onBack={draft && checkinTarget?.id === draft.bookingId ? () => discard.mutate(draft.bookingId, { onSuccess: () => { setCheckinTarget(null); setCreateOpen(true); } }) : undefined}
       />
+      <ChangeRoomDialog booking={roomChangeTarget} onClose={() => setRoomChangeTarget(null)} />
       <InvoiceDialog summary={invoice?.summary ?? null} kind={invoice?.kind} open={invoice !== null} onOpenChange={(open) => !open && setInvoice(null)} />
       <CreateBookingDialog open={createOpen} onOpenChange={setCreateOpen} outlets={outlets} defaultOutlet={filters.outlet} initialForm={draft?.form} onCreated={(booking, form) => { setDraft({ bookingId: booking.id, form }); setCheckinTarget(booking); }} />
     </AdminShell>

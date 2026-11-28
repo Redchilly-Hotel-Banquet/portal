@@ -49,6 +49,17 @@ export const r2 = {
     }
   },
 
+  /** An object's bytes and type, or null when it is missing. */
+  async getObject(key: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+    try {
+      const res = await client().send(new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: key }));
+      return res.Body ? { bytes: Buffer.from(await res.Body.transformToByteArray()), contentType: res.ContentType || "application/octet-stream" } : null;
+    } catch (error) {
+      console.error("[r2] could not read", key, error);
+      return null;
+    }
+  },
+
   /** The raw bytes of an object, or null when it is missing. */
   async getBytes(key: string): Promise<Buffer | null> {
     try {

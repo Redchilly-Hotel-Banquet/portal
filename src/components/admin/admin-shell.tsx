@@ -15,6 +15,7 @@ import {
   QrCode,
   ScanLine,
   Shirt,
+  ClipboardCheck,
   ShoppingBag,
   Settings,
   Store,
@@ -55,9 +56,10 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "QR rewards", href: "/admin/rewards", icon: QrCode, scopes: ["admin"] },
   { label: "Scan reward QR", href: "/admin/loyalty-scan", icon: ScanLine, scopes: ["admin", "loyalty"] },
   { label: "Laundry", href: "/admin/laundry", icon: Shirt, scopes: ["admin", "laundry"] },
+  { label: "Housekeeping", href: "/admin/housekeeping", icon: ClipboardCheck, scopes: ["admin", "floor_manager", "housekeeping"] },
 ];
 
-const ROLE_LABEL: Record<AdminScope, string> = { admin: "Administrator", rooms: "Front desk", kitchen: "Kitchen", loyalty: "Loyalty rewards", laundry: "Laundry" };
+const ROLE_LABEL: Record<AdminScope, string> = { admin: "Administrator", rooms: "Front desk", kitchen: "Kitchen", loyalty: "Loyalty rewards", laundry: "Laundry", floor_manager: "Floor manager", housekeeping: "Housekeeping" };
 
 type AdminShellProps = {
   scope: AdminScope | AdminScope[];

@@ -60,8 +60,11 @@ type ManageBookingsRequest = ExtendRequest & {
 };
 
 type CheckinRequest = {
-  action: "admin-fetch" | "submit" | "lookup";
+  action: "admin-fetch" | "submit" | "lookup" | "change-room";
   bookingId?: string;
+  /** change-room: the rooms the booking should now hold, and why they changed. */
+  roomIds?: string[];
+  reason?: string;
   bookingCode?: string;
   checkinData?: Record<string, unknown>;
   markAsCheckedIn?: boolean;
@@ -1577,6 +1580,87 @@ export class BookingService {
         booking: responseBooking,
         checkinDetails: responseDetails,
         availableRooms: refreshedAvailability,
+      };
+    }
+
+    if (action === "change-room") {
+      const bookingObjectId = ensureObjectId(request.bookingId, "Invalid booking id");
+      const booking = await bookingsCollection.findOne({ _id: bookingObjectId });
+      if (!booking) throw new HttpError(404, "Booking not found");
+      if (user) assertOutlet(user, booking.outlet_id);
+      if (withoutPending(booking.status) !== "CHECKED_IN") throw new HttpError(409, "Rooms can only be changed for a guest who is checked in.");
+
+      const reason = normaliseString(request.reason).slice(0, 300);
+      if (!reason) throw new HttpError(400, "Give a reason for the room change.");
+      const ids = Array.from(new Set((Array.isArray(request.roomIds) ? request.roomIds : []).map((value) => normaliseId(value)).filter((value): value is string => Boolean(value))));
+      if (ids.length === 0) throw new HttpError(400, "Select at least one room.");
+
+      const rules = await configService.getCheckinRules(outletKeyOf(booking.outlet_id));
+      const roomsBooked = Math.max(Math.floor(Number(booking.rooms_requested)) || 1, 1);
+      if (rules.limit_rooms && ids.length > roomsBooked) {
+        throw new HttpError(400, `This reservation is for ${roomsBooked} room${roomsBooked === 1 ? "" : "s"}. Assign no more than that, or turn off the room limit in Settings.`);
+      }
+
+      const previousIds = assignedRoomIds(booking);
+      if (previousIds.length === ids.length && previousIds.every((id) => ids.includes(id))) {
+        throw new HttpError(400, "Those are the rooms already assigned. Pick a different room.");
+      }
+
+      const nowIso = new Date().toISOString();
+      const snapshot = await computeAvailableRooms(db, booking);
+      const assigned = ids.map((roomId) => {
+        const room = snapshot.find((entry) => entry.id === roomId);
+        if (!room) throw new HttpError(400, "Selected room could not be found. Please refresh.");
+        if (room.isOccupiedByAnother && !room.isAssignedToBooking) throw new HttpError(400, "One of the selected rooms is no longer available. Please refresh.");
+        const type = room.room_type ?? room.type ?? null;
+        return { id: roomId, code: room.code ?? null, type, room_type: type, assigned_at: nowIso };
+      });
+
+      const previousDetails = (booking.checkin_details ?? {}) as Record<string, any>;
+      const previousRooms = Array.isArray(previousDetails.assigned_rooms) ? previousDetails.assigned_rooms : [];
+      const lines = Array.isArray(booking.rooms_allocated) ? booking.rooms_allocated : [];
+      const nextLines = Array.from({ length: Math.max(lines.length, assigned.length) }, (_, index) => {
+        const source = lines[index] ?? {};
+        const room = assigned[index] ?? null;
+        const type = room?.type ?? source.type ?? source.room_type ?? null;
+        return room
+          ? { ...source, room_id: room.id, code: room.code ?? source.code ?? null, type, room_type: type, assigned_at: room.assigned_at }
+          : { ...source, room_id: null, code: null, assigned_at: null };
+      });
+
+      const updateDoc: Record<string, unknown> = {
+        checkin_details: { ...previousDetails, assigned_rooms: assigned, assigned_room: assigned[0], last_updated_at: nowIso },
+        room_id: assigned[0].id,
+        room_ids: assigned.map((room) => room.id),
+        rooms_allocated: nextLines,
+        updated_at: new Date(nowIso),
+      };
+      if (staySegments(booking).length > 0) {
+        const reconciled = await reconcileSegments(db, booking, assigned.map((room) => room.id));
+        if (reconciled) {
+          updateDoc.stay_segments = reconciled.segments;
+          updateDoc.total_amount = reconciled.total;
+          updateDoc.room_total = reconciled.total;
+        }
+      }
+
+      const change = {
+        changed_at: new Date(nowIso),
+        changed_by: user?.name ?? null,
+        reason,
+        from: previousRooms.map((room: any) => room?.code ?? room?.id ?? null),
+        to: assigned.map((room) => room.code ?? room.id),
+      };
+      await bookingsCollection.updateOne(bookingObjectId ? { _id: bookingObjectId } : {}, {
+        $set: storeBookingRefs(updateDoc),
+        $push: { room_changes: change } as any,
+      });
+
+      const updated = await bookingsCollection.findOne({ _id: bookingObjectId });
+      return {
+        booking: serialiseBookingDetailed(updated ?? booking, true),
+        checkinDetails: await hydrateCheckinDetails((updated ?? booking)?.checkin_details ?? null),
+        availableRooms: await computeAvailableRooms(db, updated ?? booking),
       };
     }
 

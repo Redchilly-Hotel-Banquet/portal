@@ -45,6 +45,11 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingCamera;
     // A photo taken for an upload field: where the camera writes it, and the pick waiting for the camera permission.
     private Uri cameraPhoto;
+    private Uri cameraVideo;
+    private java.io.File photoFile;
+    private java.io.File videoFile;
+    private boolean withVideo;
+    private boolean withPhoto;
     private Intent pendingChooser;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -65,8 +70,10 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setSupportZoom(false);
+        // The app is only a window onto redchilly.in: pages always follow the site's own caching, so a site update shows up on the next open with no new APK.
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         // Lets the website know it is inside the app (it then leaves the order alarm sound to the phone's notification).
-        s.setUserAgentString(s.getUserAgentString() + " RedChillyApp/1.5");
+        s.setUserAgentString(s.getUserAgentString() + " RedChillyApp/1.6");
 
         web.addJavascriptInterface(new Bridge(), "RedChillyApp");
         web.setWebViewClient(new WebViewClient() {
@@ -120,9 +127,11 @@ public class MainActivity extends Activity {
                 try {
                     Intent pick = params.createIntent();
                     boolean images = acceptsImages(params.getAcceptTypes());
+                    withVideo = acceptsVideo(params.getAcceptTypes());
+                    withPhoto = images;
                     Intent chooser = Intent.createChooser(pick, "Choose a file");
                     // For photos (ID documents, pictures) also offer the camera next to the file picker.
-                    if (images) {
+                    if (images || withVideo) {
                         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                             launchChooser(chooser, true);
                         } else {
@@ -198,19 +207,40 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** Shows the file picker with a "take a photo" choice added. */
+    /** True when the field takes videos (video/* or a video type is listed). */
+    private static boolean acceptsVideo(String[] types) {
+        if (types == null) return false;
+        for (String type : types) {
+            if (type != null && (type.startsWith("video") || type.equals(".mp4") || type.equals(".mov"))) return true;
+        }
+        return false;
+    }
+
+    /** Shows the file picker with a "take a photo" choice added (and "record a video" when the field takes videos). */
     private void launchChooser(Intent chooser, boolean withCamera) {
         try {
             if (withCamera) {
                 java.io.File folder = new java.io.File(getCacheDir(), "camera");
                 //noinspection ResultOfMethodCallIgnored
                 folder.mkdirs();
-                java.io.File photo = java.io.File.createTempFile("photo-", ".jpg", folder);
-                cameraPhoto = androidx.core.content.FileProvider.getUriForFile(this, "in.redchilly.app.files", photo);
-                Intent camera = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
-                        .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraPhoto)
-                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] {camera});
+                java.util.List<Intent> shots = new java.util.ArrayList<>();
+                cameraPhoto = null;
+                cameraVideo = null;
+                if (withPhoto) {
+                    photoFile = java.io.File.createTempFile("photo-", ".jpg", folder);
+                    cameraPhoto = androidx.core.content.FileProvider.getUriForFile(this, "in.redchilly.app.files", photoFile);
+                    shots.add(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                            .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraPhoto)
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                }
+                if (withVideo) {
+                    videoFile = java.io.File.createTempFile("video-", ".mp4", folder);
+                    cameraVideo = androidx.core.content.FileProvider.getUriForFile(this, "in.redchilly.app.files", videoFile);
+                    shots.add(new Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE)
+                            .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraVideo)
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                }
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, shots.toArray(new Intent[0]));
             }
             startActivityForResult(chooser, FILE_REQUEST);
         } catch (java.io.IOException | ActivityNotFoundException e) {
@@ -225,12 +255,16 @@ public class MainActivity extends Activity {
             Uri[] result = null;
             if (resultCode == RESULT_OK) {
                 // A photo from the camera comes back with no data; it is in the file we gave the camera.
-                if ((data == null || (data.getData() == null && data.getClipData() == null)) && cameraPhoto != null) result = new Uri[] {cameraPhoto};
+                if ((data == null || (data.getData() == null && data.getClipData() == null)) && (cameraPhoto != null || cameraVideo != null)) {
+                    // Whichever the camera app actually wrote to is the one the person took.
+                    result = new Uri[] {cameraVideo != null && videoFile != null && videoFile.length() > 0 ? cameraVideo : cameraPhoto};
+                }
                 else result = android.webkit.WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             }
             filePicker.onReceiveValue(result);
             filePicker = null;
             cameraPhoto = null;
+            cameraVideo = null;
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);

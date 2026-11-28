@@ -8,6 +8,8 @@ export const ROLE_OPTIONS = [
   { value: "kitchen", label: "Kitchen", hint: "Orders, and dishes on or off" },
   { value: "loyalty", label: "Loyalty rewards", hint: "Scan and redeem loyalty reward QR codes" },
   { value: "laundry", label: "Laundry", hint: "Record laundry sent and received, track what is missing, and settle it" },
+  { value: "floor_manager", label: "Floor manager", hint: "Daily check-in and check-out inspection of every room" },
+  { value: "housekeeping", label: "Housekeeping", hint: "Fill in room inspections, with photos and videos" },
 ] as const;
 
 export type BranchOption = { location_key: string; name: string };

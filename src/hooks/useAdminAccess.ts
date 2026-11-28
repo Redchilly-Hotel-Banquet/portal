@@ -10,13 +10,14 @@ import {
   getAdminUser,
 } from "@/lib/authSession";
 
-export type AdminScope = "admin" | "rooms" | "kitchen" | "loyalty" | "laundry";
+export type AdminScope = "admin" | "rooms" | "kitchen" | "loyalty" | "laundry" | "floor_manager" | "housekeeping";
 
-const SCOPES: AdminScope[] = ["admin", "rooms", "kitchen", "loyalty", "laundry"];
+const SCOPES: AdminScope[] = ["admin", "rooms", "kitchen", "loyalty", "laundry", "floor_manager", "housekeeping"];
 
 /** Where an account lands: the dashboard, or the reward scanner for someone who only has the Loyalty rewards role. */
 export const adminHomePath = (scopes: AdminScope[]): string => {
   if (scopes.length === 0 || scopes.some((scope) => scope === "admin" || scope === "rooms" || scope === "kitchen")) return "/admin/dashboard";
+  if (scopes.includes("floor_manager") || scopes.includes("housekeeping")) return "/admin/housekeeping";
   return scopes.includes("laundry") ? "/admin/laundry" : "/admin/loyalty-scan";
 };
 
