@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { CalendarDays, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,15 +31,27 @@ export function AccountMenu({ className }: { className?: string }) {
   const queryClient = useQueryClient();
   const pathname = usePathname() ?? "/";
   const enabled = useGoogleEnabled();
+  // The Android app has no address bar, so staff need a visible way into the staff login.
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => setInApp(/RedChillyApp/.test(navigator.userAgent)), []);
 
   if (account === undefined) return null;
 
   if (!account) {
-    if (!enabled) return null;
+    if (!enabled && !inApp) return null;
     return (
-      <Button variant="ghost" size="sm" className={className} asChild>
-        <a href={`/api/auth/google?next=${encodeURIComponent(pathname)}`}>Sign in</a>
-      </Button>
+      <>
+        {enabled ? (
+          <Button variant="ghost" size="sm" className={className} asChild>
+            <a href={`/api/auth/google?next=${encodeURIComponent(pathname)}`}>Sign in</a>
+          </Button>
+        ) : null}
+        {inApp ? (
+          <Button variant="ghost" size="sm" className={className} asChild>
+            <Link href="/admin/login">Staff login</Link>
+          </Button>
+        ) : null}
+      </>
     );
   }
 

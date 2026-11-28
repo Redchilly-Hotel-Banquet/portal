@@ -12,3 +12,7 @@ next-env.d.ts
 *.log
 room-repair-backup-*.json
 scripts
+
+# iOS app (built locally with Xcode)
+ios-app/
+temp.txt

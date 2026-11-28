@@ -19,12 +19,13 @@ export const completeUrl = (origin: string, params: Record<string, string>) =>
  */
 export const appHandoffHtml = (completion: string) => {
   const intent = `intent://open?u=${encodeURIComponent(completion)}#Intent;scheme=redchilly;package=in.redchilly.app;S.browser_fallback_url=${encodeURIComponent(completion)};end`;
+  const scheme = `redchilly://open?u=${encodeURIComponent(completion)}`;
   const attr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Red Chilly</title>
 <style>body{font-family:system-ui,sans-serif;background:#faf8f4;color:#2a211b;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}a{display:inline-block;margin-top:20px;background:#9c2a1c;color:#fff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600}</style></head>
 <body><main><h1 style="font-size:20px">Signed in</h1><p>Return to the Red Chilly app to continue.</p>
 <a href="${attr(intent)}">Open Red Chilly</a></main>
-<script>setTimeout(function(){location.href=${JSON.stringify(intent).replace(/</g, "\\u003c")};},300);</script></body></html>`;
+<script>var ios=/iPhone|iPad|iPod/.test(navigator.userAgent);var link=document.querySelector("a");var target=ios?${JSON.stringify(scheme).replace(/</g, "\\u003c")}:${JSON.stringify(intent).replace(/</g, "\\u003c")};link.href=target;setTimeout(function(){location.href=target;},300);</script></body></html>`;
 };
 
 export const readCookie = (request: Request, name: string) =>
