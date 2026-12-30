@@ -121,6 +121,7 @@ function Body({ booking }: { booking: Booking }) {
 
       <Block title="Guests">
         <GuestEditor
+          bookingId={booking.id}
           guests={manager.guests}
           booked={manager.booked}
           onChange={manager.updateGuest}

@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { ImagePlus, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { ageError, guestStatus, isGuestComplete, MAX_ADMIN_GUESTS, type AdminGue
 import { SignaturePad } from "./signature-pad";
 import { optionalPhoneError } from "@/lib/phone";
 import { DEFAULT_CHECKIN_RULES, type CheckinRules } from "@/lib/checkin-rules";
+import { getAdminToken } from "@/lib/authSession";
 
 const STATUS_LABEL: Record<Completeness, string> = {
   complete: "Complete",
@@ -26,7 +27,7 @@ const STATUS_LABEL: Record<Completeness, string> = {
   "missing-signature": "Missing signature",
 };
 
-type Preview = { src: string; name: string };
+type Preview = { src: string; name: string; guest: number; side: number; saved: boolean };
 
 type CardProps = {
   guest: AdminGuest;
@@ -127,7 +128,7 @@ function GuestCard({ guest, index, removable, onChange, onRemove, onPreview, rul
         images={sides.map((_, index) => sideImage(guest, index))}
         optional={!rules.document_photo}
         onChange={(index, image) => onChange(withSideImage(guest, index, image))}
-        onPreview={onPreview}
+        onPreview={(preview) => onPreview({ ...preview, guest: guest.savedIndex ?? index, saved: preview.saved && guest.savedIndex !== null })}
       />
 
       <div className="space-y-2">
@@ -156,6 +157,7 @@ function GuestCard({ guest, index, removable, onChange, onRemove, onPreview, rul
 }
 
 type Props = {
+  bookingId?: string;
   guests: AdminGuest[];
   booked: number;
   onChange: (key: string, patch: Partial<AdminGuest>) => void;
@@ -164,8 +166,62 @@ type Props = {
   rules?: CheckinRules;
 };
 
-export function GuestEditor({ guests, booked, onChange, onAdd, onRemove, rules = DEFAULT_CHECKIN_RULES }: Props) {
+export function GuestEditor({ bookingId, guests, booked, onChange, onAdd, onRemove, rules = DEFAULT_CHECKIN_RULES }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewSrc, setPreviewSrc] = useState<string>("");
+  const [downloading, setDownloading] = useState(false);
+
+  // The card shows the low WebP copy. Enlarging fetches the high copy unless the connection
+  // is slow or data-saver is on; the original is only fetched when staff ask to download it.
+  useEffect(() => {
+    setPreviewSrc(preview?.src ?? "");
+    if (!preview?.saved || !bookingId) return;
+    const connection = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")) return;
+    let objectUrl = "";
+    let cancelled = false;
+    const token = getAdminToken();
+    fetch(`/api/admin/bookings/document-image?bookingId=${encodeURIComponent(bookingId)}&guest=${preview.guest}&side=${preview.side}&variant=high`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((response) => (response.ok ? response.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setPreviewSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [preview, bookingId]);
+
+  const downloadOriginal = async () => {
+    if (!preview?.saved || !bookingId || downloading) return;
+    setDownloading(true);
+    try {
+      const token = getAdminToken();
+      const response = await fetch(
+        `/api/admin/bookings/document-image?bookingId=${encodeURIComponent(bookingId)}&guest=${preview.guest}&side=${preview.side}&variant=original`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+      );
+      if (!response.ok) throw new Error("download failed");
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "identity-document.jpg";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Could not download the original photo");
+    } finally {
+      setDownloading(false);
+    }
+  };
   const completeBooked = guests.slice(0, booked).filter((guest) => isGuestComplete(guest, rules)).length;
   const extra = Math.max(guests.length - booked, 0);
 
@@ -204,8 +260,18 @@ export function GuestEditor({ guests, booked, onChange, onAdd, onRemove, rules =
             <DialogDescription>{preview?.name}</DialogDescription>
           </DialogHeader>
           {preview ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={preview.src} alt={`${preview.name} identity document`} className="max-h-[70vh] w-full rounded-sm object-contain" />
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={previewSrc || preview.src} alt={`${preview.name} identity document`} className="max-h-[70vh] w-full rounded-sm object-contain" />
+              {preview.saved && bookingId ? (
+                <div className="flex justify-end">
+                  <Button type="button" variant="outline" size="sm" disabled={downloading} onClick={() => void downloadOriginal()}>
+                    <Download className="mr-2 h-4 w-4" strokeWidth={1.75} aria-hidden />
+                    {downloading ? "Downloading" : "Download original"}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </DialogContent>
       </Dialog>

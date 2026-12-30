@@ -11,7 +11,7 @@ const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["mongodb", "exceljs"],
+  serverExternalPackages: ["mongodb", "exceljs", "sharp"],
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

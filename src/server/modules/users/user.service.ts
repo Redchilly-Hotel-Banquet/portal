@@ -10,6 +10,7 @@ import { stringifyId, toObjectId } from "../../utils/objectId";
 import { normalisePhone } from "../../../lib/phone";
 import { currentRoomIds, isCheckinLocked } from "../../utils/roomAssignments";
 import { parseImageDataUrl, r2 } from "../../storage/r2";
+import { documentWebp, removeStoredFile, storeWebpVariants, storedFileBytes, type StoredFile } from "../../storage/booking-media";
 
 /**
  * Dedicated collection. A plain `users` collection can already exist in a shared database with
@@ -161,7 +162,11 @@ const putSavedImage = async (userId: ObjectId, name: "document-image" | "signatu
   const { mimeType, extension, bytes } = parseImageDataUrl(dataUrl);
   const key = `${savedFolder(userId)}/${name}.${extension}`;
   await r2.put(key, bytes, mimeType);
-  if (oldKey && oldKey !== key) await r2.remove(oldKey);
+  if (name === "document-image") {
+    // WebP display copies beside the untouched original; rebuilt lazily if this fails.
+    await storeWebpVariants(key, bytes).catch((error) => console.error("[webp] could not store display copies", key, error));
+  }
+  if (oldKey && oldKey !== key) await removeStoredFile(oldKey);
   return key;
 };
 
@@ -169,6 +174,23 @@ const putSavedImage = async (userId: ObjectId, name: "document-image" | "signatu
 const readSavedImage = async (key: string | undefined, legacy: string | undefined): Promise<string> => {
   if (key) return (await r2.getDataUrl(key)) ?? "";
   return unseal(legacy) ?? "";
+};
+
+/**
+ * The saved ID photo as the low WebP display copy (converted and stored on first read for
+ * photos saved before WebP). The original stays in the bucket for the owner's download and
+ * for copying into a booking; screens never need it.
+ */
+const readSavedDocumentImage = async (key: string | undefined, legacy: string | undefined): Promise<string> => {
+  const file: StoredFile | null = key ? { key } : legacy ? { data_url: unseal(legacy) ?? undefined } : null;
+  if (!file || (!file.key && !file.data_url)) return "";
+  try {
+    const low = await documentWebp(file, "low");
+    if (low) return `data:image/webp;base64,${low.toString("base64")}`;
+  } catch (error) {
+    console.error("[webp] could not make display copy", key, error);
+  }
+  return readSavedImage(key, legacy);
 };
 
 const summariseSaved = (doc: UserDocument): UserProfile["saved"] => {
@@ -299,10 +321,42 @@ export const userService = {
     return {
       documentType: saved.document_type ?? "",
       documentNumber: unseal(saved.document_number) ?? "",
-      documentImageDataUrl: await readSavedImage(saved.document_image_key, saved.document_image),
+      documentImageDataUrl: await readSavedDocumentImage(saved.document_image_key, saved.document_image),
       signatureDataUrl: await readSavedImage(saved.signature_key, saved.signature),
       updatedAt: saved.updated_at ? new Date(saved.updated_at).toISOString() : null,
     };
+  },
+
+  /** The owner's own saved ID photo: high WebP copy, or the original as a download. */
+  async savedDocumentImage(user: AuthenticatedUser, variant: string): Promise<Response> {
+    if (variant !== "high" && variant !== "low" && variant !== "original") {
+      throw new HttpError(400, "Invalid document photo variant");
+    }
+    const id = user.src === "user" ? toObjectId(user.id) : null;
+    const saved = id ? (await (await collection()).findOne({ _id: id }, { projection: { saved_id: 1 } }))?.saved_id : null;
+    const file: StoredFile | null = saved?.document_image_key
+      ? { key: saved.document_image_key }
+      : saved?.document_image
+        ? { data_url: unseal(saved.document_image) ?? undefined }
+        : null;
+    if (!file || (!file.key && !file.data_url)) throw new HttpError(404, "No saved document photo");
+    if (variant === "original") {
+      const original = await storedFileBytes(file);
+      if (!original) throw new HttpError(404, "No saved document photo");
+      const extension = original.contentType === "image/png" ? "png" : original.contentType === "image/webp" ? "webp" : "jpg";
+      return new Response(new Uint8Array(original.bytes), {
+        headers: {
+          "Content-Type": original.contentType,
+          "Content-Disposition": `attachment; filename="identity-document.${extension}"`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+    const webp = await documentWebp(file, variant as "low" | "high");
+    if (!webp) throw new HttpError(404, "No saved document photo");
+    return new Response(new Uint8Array(webp), {
+      headers: { "Content-Type": "image/webp", "Cache-Control": "private, no-store" },
+    });
   },
 
   /**
@@ -332,12 +386,12 @@ export const userService = {
       unset["saved_id.document_number"] = "";
       unset["saved_id.document_image"] = "";
       unset["saved_id.document_image_key"] = "";
-      if (current?.document_image_key) await r2.remove(current.document_image_key);
+      if (current?.document_image_key) await removeStoredFile(current.document_image_key);
     }
     if (clear.includes("signature")) {
       unset["saved_id.signature"] = "";
       unset["saved_id.signature_key"] = "";
-      if (current?.signature_key) await r2.remove(current.signature_key);
+      if (current?.signature_key) await removeStoredFile(current.signature_key);
     }
 
     if (input.documentType !== undefined || input.documentNumber !== undefined) {

@@ -67,6 +67,8 @@ export const route =
       if (options.roles) assertRoles(user!, options.roles);
       const body = await readBody(request);
       const result = await handler({ body, user, request });
+      // A handler may answer with a file (identity-document photo) instead of JSON.
+      if (result instanceof Response) return result;
       return NextResponse.json(result, { status: options.status ?? 200 });
     } catch (error) {
       if (error instanceof HttpError) {

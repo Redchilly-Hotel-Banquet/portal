@@ -18,7 +18,7 @@ type Props = {
   /** Photos are not required here (reception can leave them out). */
   optional?: boolean;
   onChange: (index: number, image: { dataUrl: string; name: string; type: string }) => void;
-  onPreview?: (preview: { src: string; name: string }) => void;
+  onPreview?: (preview: { src: string; name: string; side: number; saved: boolean }) => void;
 };
 
 /** One upload slot per photo the chosen document asks for. */
@@ -73,7 +73,7 @@ export function DocumentPhotos({ id, who, sides, images, optional, onChange, onP
                 {image?.dataUrl ? (
                   <button
                     type="button"
-                    onClick={() => onPreview?.({ src: image.dataUrl, name: `${who} — ${side}` })}
+                    onClick={() => onPreview?.({ src: image.dataUrl, name: `${who} — ${side}`, side: index, saved: Boolean(image.saved) && image.dataUrl === image.saved })}
                     disabled={!onPreview}
                     className="rounded-sm border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`Enlarge ${who} ${side} photo`}

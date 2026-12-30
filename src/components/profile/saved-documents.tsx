@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ImageIcon, Loader2, Lock, Upload } from "lucide-react";
+import { Download, ImageIcon, Loader2, Lock, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiError, apiPost } from "@/lib/apiClient";
+import { getUserToken } from "@/lib/userSession";
 import { compressImage } from "@/components/stay/compress-image";
 import { DOCUMENT_TYPES } from "@/components/stay/checkin/types";
 import { profileKeys, useSavedDetails } from "./queries";
@@ -78,6 +79,26 @@ export function SavedDocuments() {
       },
       { onSuccess: () => toast.success("ID details saved") },
     );
+
+  const downloadOriginal = async () => {
+    try {
+      const token = getUserToken();
+      const response = await fetch("/api/me/details/document-image?variant=original", {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) throw new Error("download failed");
+      const blob = await response.blob();
+      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "identity-document.jpg";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Could not download the original photo");
+    }
+  };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -163,6 +184,12 @@ export function SavedDocuments() {
                 <Upload className="mr-2 h-4 w-4" strokeWidth={1.75} aria-hidden />
                 {imageBusy ? "Processing" : docImage ? "Replace photo" : "Upload photo"}
               </Button>
+              {saved?.documentImageDataUrl && docImage === saved.documentImageDataUrl ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => void downloadOriginal()}>
+                  <Download className="mr-2 h-4 w-4" strokeWidth={1.75} aria-hidden />
+                  Download original
+                </Button>
+              ) : null}
               <p className="text-xs text-muted-foreground">Resized in your browser before saving.</p>
             </div>
           </div>

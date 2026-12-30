@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { signatureOf } from "../staff/staff-signature.service";
 import { mongoConnection } from "../../mongo";
+import { unseal } from "../../crypto";
 import { HttpError } from "../../httpError";
 import { AuthenticatedUser } from "../../session";
 import { matchesLastName } from "../../utils/dates";
@@ -21,11 +22,17 @@ import { variablesForOutlet } from "../../../lib/template-variables";
 import { messageCheckinTime, resolveStayTimes, stayPhase, stayWindow, type StayTimes } from "../../../lib/stay-times";
 import { PAYMENT_MODE_VALUES, type PaymentLine } from "../../../lib/payment-modes";
 import {
+  displayCopyHashes,
   documentFileStem,
+  documentWebp,
   hasStoredFile,
   hydrateCheckinDetails,
+  imageDataUrlHash,
   persistBookingFile,
+  removeStoredFile,
   signatureFileStem,
+  storedFileBytes,
+  type StoredFile,
 } from "../../storage/booking-media";
 
 type FlexibleId = string | import("mongodb").ObjectId;
@@ -1069,6 +1076,46 @@ export class BookingService {
       const rules = isPrivileged ? await configService.getCheckinRules(outletKeyOf(booking.outlet_id)) : DEFAULT_CHECKIN_RULES;
       const mustHave = (required: boolean) => !isPrivileged || required;
 
+      // Screens only hold the small WebP display copy of a document photo. When one comes back
+      // unchanged (guest reordered, or the signed-in guest's saved ID reused), recognise it and
+      // keep/copy the stored original instead of letting the display copy become the original.
+      const displayCopies = new Map<string, { ref?: StoredFile; copyDataUrl?: string }>();
+      const incomingWebp = incomingGuests.some((guest: any) =>
+        [guest?.documentImageDataUrl, guest?.documentImage, guest?.document_image?.data_url,
+         ...(Array.isArray(guest?.documentExtraImages) ? guest.documentExtraImages.map((image: any) => image?.dataUrl ?? image?.data_url) : [])]
+          .some((value: unknown) => typeof value === "string" && value.startsWith("data:image/webp;base64,")));
+      if (incomingWebp) {
+        for (const previous of previousGuests) {
+          const files = [previous?.document_image, ...(Array.isArray(previous?.document_images) ? previous.document_images : [])];
+          for (const file of files) {
+            if (!file || (!file.key && !file.data_url)) continue;
+            for (const hash of await displayCopyHashes(file)) displayCopies.set(hash, { ref: file });
+          }
+        }
+        if (account?.id) {
+          const saved = (await db.collection("portal_users").findOne(
+            { _id: toObjectId(account.id) as any },
+            { projection: { "saved_id.document_image_key": 1, "saved_id.document_image": 1 } },
+          ))?.saved_id;
+          const savedFile: StoredFile | null = saved?.document_image_key
+            ? { key: saved.document_image_key }
+            : saved?.document_image
+              ? { data_url: unseal(saved.document_image) ?? undefined }
+              : null;
+          if (savedFile) {
+            const original = await storedFileBytes(savedFile);
+            if (original) {
+              const copyDataUrl = `data:${original.contentType};base64,${original.bytes.toString("base64")}`;
+              for (const hash of await displayCopyHashes(savedFile)) displayCopies.set(hash, { copyDataUrl });
+            }
+          }
+        }
+      }
+      const recognisedDisplayCopy = (dataUrl: string | null) => {
+        const hash = dataUrl ? imageDataUrlHash(dataUrl) : null;
+        return hash ? displayCopies.get(hash) : undefined;
+      };
+
       const mappedGuests = incomingGuests.map(
         (guest: any, index: number) => {
           const existingGuest = previousGuests[index] ?? null;
@@ -1103,18 +1150,23 @@ export class BookingService {
               guest?.document_image?.data_url,
           );
 
-          const imagePayload = incomingImage
-            ? {
-                data_url: incomingImage,
-                file_name: normaliseString(
-                  guest?.documentImageName ?? guest?.document_image?.file_name,
-                ),
-                mime_type: normaliseString(
-                  guest?.documentImageType ?? guest?.document_image?.mime_type,
-                ),
-                uploaded_at: new Date().toISOString(),
-              }
-            : (existingGuest?.document_image ?? null);
+          const recognisedFront = recognisedDisplayCopy(incomingImage);
+          const imagePayload = recognisedFront?.ref
+            ? recognisedFront.ref
+            : incomingImage
+              ? {
+                  data_url: recognisedFront?.copyDataUrl ?? incomingImage,
+                  file_name: normaliseString(
+                    guest?.documentImageName ?? guest?.document_image?.file_name,
+                  ),
+                  mime_type: recognisedFront?.copyDataUrl
+                    ? undefined
+                    : normaliseString(
+                        guest?.documentImageType ?? guest?.document_image?.mime_type,
+                      ),
+                  uploaded_at: new Date().toISOString(),
+                }
+              : (existingGuest?.document_image ?? null);
 
           // A document can have more photos than the front (the back of a card). Slot 0 is the one above; the others
           // arrive as documentExtraImages[i - 1] and, when not sent, are kept from what is already saved.
@@ -1126,10 +1178,13 @@ export class BookingService {
           for (let side = 1; side < photoCount; side += 1) {
             const sent = (extraIncoming[side - 1] ?? null) as Record<string, unknown> | null;
             const sentUrl = sent ? sanitiseDataUrl(sent.dataUrl ?? sent.data_url) : null;
+            const recognisedSide = recognisedDisplayCopy(sentUrl);
             documentImages.push(
-              sentUrl
-                ? { data_url: sentUrl, file_name: normaliseString(sent?.name), mime_type: normaliseString(sent?.type), uploaded_at: new Date().toISOString() }
-                : (previousImages[side] ?? null),
+              recognisedSide?.ref
+                ? recognisedSide.ref
+                : sentUrl
+                  ? { data_url: recognisedSide?.copyDataUrl ?? sentUrl, file_name: normaliseString(sent?.name), mime_type: recognisedSide?.copyDataUrl ? undefined : normaliseString(sent?.type), uploaded_at: new Date().toISOString() }
+                  : (previousImages[side] ?? null),
             );
           }
 
@@ -1364,10 +1419,10 @@ export class BookingService {
       const storedGuests = await Promise.all(
         sanitisedGuests.map(async (guest: any, index: number) => {
           const stem = documentFileStem(guest.document_type, index);
-          const first = await persistBookingFile(booking, stem, guest.document_image);
+          const first = await persistBookingFile(booking, stem, guest.document_image, { document: true });
           // The first photo is stored once and shared by document_image and document_images[0]; the others get their own files (…-2, …-3).
           const others = await Promise.all(
-            (guest.document_images ?? []).slice(1).map((image: any, side: number) => persistBookingFile(booking, `${stem}-${side + 2}`, image)),
+            (guest.document_images ?? []).slice(1).map((image: any, side: number) => persistBookingFile(booking, `${stem}-${side + 2}`, image, { document: true })),
           );
           return {
             ...guest,
@@ -1562,6 +1617,21 @@ export class BookingService {
 
       await bookingsCollection.updateOne(bookingFilter, { $set: storeBookingRefs(updateDoc) });
 
+      // A removed guest's (or replaced photo's) identity document must not linger in the
+      // bucket: delete every previous document file the saved record no longer references,
+      // WebP display copies included. Keys are per-booking, so nothing else can share them.
+      const referencedKeys = new Set<string>();
+      for (const guest of (nextCheckinDetails.guests as any[]) ?? []) {
+        for (const file of [guest?.document_image, ...(Array.isArray(guest?.document_images) ? guest.document_images : [])]) {
+          if (file?.key) referencedKeys.add(file.key);
+        }
+      }
+      for (const previous of previousGuests) {
+        for (const file of [previous?.document_image, ...(Array.isArray(previous?.document_images) ? previous.document_images : [])]) {
+          if (file?.key && !referencedKeys.has(file.key)) await removeStoredFile(file.key);
+        }
+      }
+
       const updatedBooking = await bookingsCollection.findOne(bookingFilter);
       const refreshedAvailability = await computeAvailableRooms(
         db,
@@ -1713,6 +1783,54 @@ export class BookingService {
     }
 
     throw new HttpError(400, "Invalid action");
+  }
+
+  /**
+   * One identity-document photo for staff: the high WebP copy for the enlarged view, or the
+   * untouched original as a download. Branch access is checked exactly as for admin-fetch,
+   * and the response is never cached or publicly addressable.
+   */
+  async documentImage(user: AuthenticatedUser, params: URLSearchParams): Promise<Response> {
+    const bookingId = params.get("bookingId") ?? "";
+    const guestIndex = Number(params.get("guest") ?? "0");
+    const sideIndex = Number(params.get("side") ?? "0");
+    const variant = params.get("variant") ?? "high";
+    if (!bookingId || !Number.isInteger(guestIndex) || guestIndex < 0 || !Number.isInteger(sideIndex) || sideIndex < 0) {
+      throw new HttpError(400, "Invalid document photo request");
+    }
+    if (variant !== "high" && variant !== "low" && variant !== "original") {
+      throw new HttpError(400, "Invalid document photo variant");
+    }
+    const booking = await mongoConnection.getDb().collection<BookingRecord>("bookings").findOne({
+      _id: ensureObjectId(bookingId, "Invalid booking id"),
+    });
+    if (!booking) throw new HttpError(404, "Booking not found");
+    assertOutlet(user, booking.outlet_id);
+
+    const guests = Array.isArray((booking.checkin_details as any)?.guests) ? (booking.checkin_details as any).guests : [];
+    const guest = guests[guestIndex];
+    const file: StoredFile | null =
+      (Array.isArray(guest?.document_images) ? guest.document_images[sideIndex] : sideIndex === 0 ? guest?.document_image : null) ?? null;
+    if (!file || (!file.key && !file.data_url)) throw new HttpError(404, "Document photo not found");
+
+    if (variant === "original") {
+      const original = await storedFileBytes(file);
+      if (!original) throw new HttpError(404, "Document photo not found");
+      const extension = original.contentType === "image/png" ? "png" : original.contentType === "image/webp" ? "webp" : "jpg";
+      const name = (file.file_name || `identity-document-guest-${guestIndex + 1}.${extension}`).replace(/[^A-Za-z0-9._-]+/g, "-");
+      return new Response(new Uint8Array(original.bytes), {
+        headers: {
+          "Content-Type": original.contentType,
+          "Content-Disposition": `attachment; filename="${name}"`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+    const webp = await documentWebp(file, variant as "low" | "high");
+    if (!webp) throw new HttpError(404, "Document photo not found");
+    return new Response(new Uint8Array(webp), {
+      headers: { "Content-Type": "image/webp", "Cache-Control": "private, no-store" },
+    });
   }
 
   async billing(request: BillingRequest, user: AuthenticatedUser) {
