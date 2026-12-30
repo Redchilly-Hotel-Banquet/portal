@@ -20,11 +20,14 @@ const exportOnPaper = (source: HTMLCanvasElement) => {
   out.width = source.width;
   out.height = source.height;
   const ctx = out.getContext("2d");
-  if (!ctx) return source.toDataURL("image/png");
+  if (!ctx) return source.toDataURL("image/webp", 1);
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(source, 0, 0);
-  return out.toDataURL("image/png");
+  // WebP so every render is WebP; PNG only where the browser cannot encode WebP
+  // (the server still hands screens a WebP display copy either way).
+  const webp = out.toDataURL("image/webp", 1);
+  return webp.startsWith("data:image/webp") ? webp : out.toDataURL("image/png");
 };
 
 /** Touch-friendly signature capture. Loaded client-only by the signature step. */

@@ -9,7 +9,7 @@ export function useQrDataUrl(url: string | undefined, width = 320): string {
   useEffect(() => {
     let alive = true;
     if (!url) { setDataUrl(""); return; }
-    QRCode.toDataURL(url, { margin: 1, width, color: { dark: "#5d070c", light: "#fff9ef" } })
+    QRCode.toDataURL(url, { type: "image/webp", margin: 1, width, color: { dark: "#5d070c", light: "#fff9ef" } })
       .then((value) => { if (alive) setDataUrl(value); })
       .catch(() => { if (alive) setDataUrl(""); });
     return () => { alive = false; };

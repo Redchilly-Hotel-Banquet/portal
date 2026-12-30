@@ -12,6 +12,7 @@ export type MenuItemRecord = {
   is_veg?: boolean;
   is_available?: boolean;
   image_url?: string;
+  image_high_url?: string;
   created_at?: string;
   updated_at?: string;
 };

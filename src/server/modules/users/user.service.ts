@@ -10,7 +10,7 @@ import { stringifyId, toObjectId } from "../../utils/objectId";
 import { normalisePhone } from "../../../lib/phone";
 import { currentRoomIds, isCheckinLocked } from "../../utils/roomAssignments";
 import { parseImageDataUrl, r2 } from "../../storage/r2";
-import { documentWebp, removeStoredFile, storeWebpVariants, storedFileBytes, type StoredFile } from "../../storage/booking-media";
+import { displayCopyHashes, documentWebp, imageDataUrlHash, removeStoredFile, storeWebpVariants, storedFileBytes, type StoredFile } from "../../storage/booking-media";
 
 /**
  * Dedicated collection. A plain `users` collection can already exist in a shared database with
@@ -162,10 +162,8 @@ const putSavedImage = async (userId: ObjectId, name: "document-image" | "signatu
   const { mimeType, extension, bytes } = parseImageDataUrl(dataUrl);
   const key = `${savedFolder(userId)}/${name}.${extension}`;
   await r2.put(key, bytes, mimeType);
-  if (name === "document-image") {
-    // WebP display copies beside the untouched original; rebuilt lazily if this fails.
-    await storeWebpVariants(key, bytes).catch((error) => console.error("[webp] could not store display copies", key, error));
-  }
+  // WebP display copies beside the untouched original; rebuilt lazily if this fails.
+  await storeWebpVariants(key, bytes, name === "signature" ? "signature" : "photo").catch((error) => console.error("[webp] could not store display copies", key, error));
   if (oldKey && oldKey !== key) await removeStoredFile(oldKey);
   return key;
 };
@@ -177,15 +175,15 @@ const readSavedImage = async (key: string | undefined, legacy: string | undefine
 };
 
 /**
- * The saved ID photo as the low WebP display copy (converted and stored on first read for
- * photos saved before WebP). The original stays in the bucket for the owner's download and
- * for copying into a booking; screens never need it.
+ * A saved image (ID photo or signature) as the low WebP display copy (converted and stored
+ * on first read for images saved before WebP). The original stays in the bucket for the
+ * owner's download and for copying into a booking; screens never need it.
  */
-const readSavedDocumentImage = async (key: string | undefined, legacy: string | undefined): Promise<string> => {
+const readSavedDocumentImage = async (key: string | undefined, legacy: string | undefined, kind: "photo" | "signature" = "photo"): Promise<string> => {
   const file: StoredFile | null = key ? { key } : legacy ? { data_url: unseal(legacy) ?? undefined } : null;
   if (!file || (!file.key && !file.data_url)) return "";
   try {
-    const low = await documentWebp(file, "low");
+    const low = await documentWebp(file, "low", kind);
     if (low) return `data:image/webp;base64,${low.toString("base64")}`;
   } catch (error) {
     console.error("[webp] could not make display copy", key, error);
@@ -322,7 +320,7 @@ export const userService = {
       documentType: saved.document_type ?? "",
       documentNumber: unseal(saved.document_number) ?? "",
       documentImageDataUrl: await readSavedDocumentImage(saved.document_image_key, saved.document_image),
-      signatureDataUrl: await readSavedImage(saved.signature_key, saved.signature),
+      signatureDataUrl: await readSavedDocumentImage(saved.signature_key, saved.signature, "signature"),
       updatedAt: saved.updated_at ? new Date(saved.updated_at).toISOString() : null,
     };
   },
@@ -405,7 +403,17 @@ export const userService = {
       set["saved_id.document_type"] = type;
       set["saved_id.document_number"] = seal(compact);
     }
-    if (input.documentImageDataUrl !== undefined) {
+    // Screens only hold the WebP display copy. If that exact copy comes back (saved
+    // details re-saved, or check-in opt-in reusing the saved image), keep the stored
+    // original instead of letting the small copy quietly become the new original.
+    const isDisplayCopyOf = async (value: unknown, key: string | undefined, legacy: string | undefined) => {
+      if (typeof value !== "string") return false;
+      const hash = imageDataUrlHash(value);
+      if (!hash) return false;
+      const file: StoredFile | null = key ? { key } : legacy ? { data_url: unseal(legacy) ?? undefined } : null;
+      return file ? (await displayCopyHashes(file)).includes(hash) : false;
+    };
+    if (input.documentImageDataUrl !== undefined && !(await isDisplayCopyOf(input.documentImageDataUrl, current?.document_image_key, current?.document_image))) {
       set["saved_id.document_image_key"] = await putSavedImage(
         id,
         "document-image",
@@ -414,7 +422,7 @@ export const userService = {
       );
       unset["saved_id.document_image"] = "";
     }
-    if (input.signatureDataUrl !== undefined) {
+    if (input.signatureDataUrl !== undefined && !(await isDisplayCopyOf(input.signatureDataUrl, current?.signature_key, current?.signature))) {
       set["saved_id.signature_key"] = await putSavedImage(
         id,
         "signature",

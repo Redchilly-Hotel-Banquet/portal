@@ -12,6 +12,7 @@ export type MenuItem = {
   name?: string;
   description?: string | null;
   image_url?: string | null;
+  image_high_url?: string | null;
   price?: number | string;
   prep_time_minutes?: number | string | null;
   is_available?: boolean | null;

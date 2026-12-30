@@ -27,10 +27,13 @@ const render = (img: HTMLImageElement, maxEdge: number, quality: number) => {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", quality);
+  // WebP so the preview and the public menu render WebP; JPEG only where the
+  // browser cannot encode WebP (the server still makes WebP display copies).
+  const webp = canvas.toDataURL("image/webp", quality);
+  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", quality);
 };
 
-/** Returns a JPEG data URL, max 1280px on the longest edge. Throws a user-friendly Error if it cannot fit. */
+/** Returns a WebP data URL, max 1280px on the longest edge. Throws a user-friendly Error if it cannot fit. */
 export async function compressImage(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("Please choose an image file.");
   const img = await loadImage(file);

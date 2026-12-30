@@ -77,7 +77,7 @@ export function AnalyticsView() {
     try {
       // The details block is only drawn while capturing; wait for it to be on screen before taking the picture.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      await downloadScreenshot(captureRef.current, `analytics-${tab}-${new Date().toISOString().slice(0, 10)}.png`);
+      await downloadScreenshot(captureRef.current, `analytics-${tab}-${new Date().toISOString().slice(0, 10)}.webp`);
     } catch {
       toast.error("Could not capture the page");
     } finally {

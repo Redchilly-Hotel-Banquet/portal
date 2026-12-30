@@ -3,7 +3,7 @@
  * Browser-only (canvas). qrcode and jszip are loaded on demand.
  */
 
-const LOGO_URL = "/logo.jpeg";
+const LOGO_URL = "/_next/image?url=%2Flogo.jpeg&w=1024&q=90";
 const CARD_W = 1400;
 const CARD_H = 1800;
 const PADDING = 60;
@@ -74,16 +74,19 @@ async function composeCard(qrDataUrl: string, label: string): Promise<string> {
   ctx.font = "bold 64px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial";
   drawCenteredText(ctx, label, CARD_W / 2, CARD_H - (PADDING + FOOTER_H) + 20, CARD_W - PADDING * 2, 80);
 
-  return canvas.toDataURL("image/png");
+  // Lossless-quality WebP: the card renders, downloads and prints as WebP.
+  const webp = canvas.toDataURL("image/webp", 1);
+  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/png");
 }
 
-/** Returns a printable PNG data URL for the given guest URL and caption. */
+/** Returns a printable WebP data URL for the given guest URL and caption. */
 export async function generateQrCard(url: string, label: string): Promise<string> {
   const key = `${url}::${label}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const { default: QRCode } = await import("qrcode");
   const qrDataUrl = await QRCode.toDataURL(url, {
+    type: "image/webp",
     width: 1024,
     margin: 1,
     errorCorrectionLevel: "M",
@@ -113,7 +116,7 @@ export async function downloadQrZip(items: QrCardInput[], onProgress?: (done: nu
   for (const item of items) {
     const card = await generateQrCard(item.url, item.label);
     let name = item.fileName;
-    for (let i = 2; used.has(name); i++) name = item.fileName.replace(/\.png$/, `-${i}.png`);
+    for (let i = 2; used.has(name); i++) name = item.fileName.replace(/\.webp$/, `-${i}.webp`);
     used.add(name);
     zip.file(name, card.split(",")[1], { base64: true });
     onProgress?.(++done, items.length);

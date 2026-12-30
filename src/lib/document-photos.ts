@@ -37,7 +37,7 @@ export const extraImagePayload = (guest: WithPhotos, count: number, moved: boole
   for (let i = 1; i < count; i += 1) {
     const side = sideImage(guest, i);
     const changed = Boolean(side.dataUrl) && (moved || side.dataUrl !== side.saved);
-    out.push(changed ? { dataUrl: side.dataUrl, name: side.name || `photo-${i + 1}.jpg`, type: side.type || "image/jpeg" } : null);
+    out.push(changed ? { dataUrl: side.dataUrl, name: side.name || `photo-${i + 1}.${side.dataUrl.startsWith("data:image/webp") ? "webp" : "jpg"}`, type: side.type || (side.dataUrl.startsWith("data:image/webp") ? "image/webp" : "image/jpeg") } : null);
     any = any || changed;
   }
   return any ? out : undefined;

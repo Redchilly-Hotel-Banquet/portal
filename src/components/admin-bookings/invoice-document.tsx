@@ -105,7 +105,7 @@ export function InvoiceDocument({ summary, settings, kind = "invoice" }: { summa
         <div className="flex items-start gap-3">
           {show.logo ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src="/logo.jpeg" alt={SITE.name} className="h-14 w-14 shrink-0 rounded-sm object-cover" />
+            <img src="/_next/image?url=%2Flogo.jpeg&w=256&q=90" alt={SITE.name} className="h-14 w-14 shrink-0 rounded-sm object-cover" />
           ) : null}
           <div>
           {show.heading_name ? <h2 className="font-display text-xl leading-tight text-neutral-900">{issuer.name}</h2> : null}

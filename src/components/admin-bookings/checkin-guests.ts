@@ -169,8 +169,8 @@ export function buildGuestPayload(guests: AdminGuest[]): GuestPayload[] {
     };
     if (guest.imageDataUrl && (moved || guest.imageDataUrl !== guest.savedImage)) {
       item.documentImageDataUrl = guest.imageDataUrl;
-      item.documentImageName = guest.imageName || `guest-${index + 1}-id.jpg`;
-      item.documentImageType = guest.imageType || "image/jpeg";
+      item.documentImageName = guest.imageName || `guest-${index + 1}-id.${guest.imageDataUrl.startsWith("data:image/webp") ? "webp" : "jpg"}`;
+      item.documentImageType = guest.imageType || (guest.imageDataUrl.startsWith("data:image/webp") ? "image/webp" : "image/jpeg");
     }
     const extras = extraImagePayload(guest, photoCountFor(guest.documentType), moved);
     if (extras) item.documentExtraImages = extras;

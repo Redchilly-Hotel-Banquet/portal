@@ -6,6 +6,8 @@ import { assertAdmin, assertOutlet } from "../../utils/access";
 import { stringifyId, toObjectId } from "../../utils/objectId";
 import { outletDirectory, outletKeyOf } from "../../utils/outlets";
 import { ANSWERS, DEFAULT_CHECKLISTS, MAX_MEDIA, type Answer, type MediaRef } from "../../../lib/housekeeping";
+import { r2 } from "../../storage/r2";
+import { webpKeys } from "../../storage/webp";
 
 /**
  * Room inspections by the floor manager.
@@ -272,6 +274,13 @@ export const housekeepingService = {
       inspected_by: { id: toObjectId(user.id) ?? user.id, name: user.name },
       updated_at: now,
     };
+    // Media removed from the inspection is deleted from the bucket on save (original
+    // and WebP copies), so removed photos do not linger. Cancelling the form keeps them.
+    if (existing && Array.isArray(existing.media)) {
+      const kept = new Set(media.map((entry) => entry.key));
+      const removed = existing.media.map((entry: Doc) => String(entry?.key ?? "")).filter((key: string) => key && !kept.has(key) && MEDIA_KEY.test(key));
+      await Promise.all(removed.flatMap((key: string) => [r2.remove(key), ...webpKeys(key).map((derivative) => r2.remove(derivative))]));
+    }
     let saved: Doc | null;
     if (existing) {
       await col.updateOne({ _id: existing._id }, { $set: fields });

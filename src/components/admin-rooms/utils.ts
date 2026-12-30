@@ -24,7 +24,7 @@ export function qrLabel(room: RoomRecord, outletKey: string): string {
 
 export function qrFileName(room: RoomRecord, outletKey: string): string {
   const key = room.type === "TABLE" ? "table" : "room";
-  return `qr-${slugify(`${key}-${room.code}-outlet-${outletKey || "outlet"}`)}.png`;
+  return `qr-${slugify(`${key}-${room.code}-outlet-${outletKey || "outlet"}`)}.webp`;
 }
 
 export const todayInput = () => {

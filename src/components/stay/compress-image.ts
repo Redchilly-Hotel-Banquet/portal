@@ -42,14 +42,15 @@ export async function compressImage(file: File): Promise<CompressedImage> {
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(img, 0, 0, width, height);
 
-  return {
-    dataUrl: canvas.toDataURL("image/jpeg", QUALITY),
-    name: file.name.replace(/\.[^.]+$/, "") + ".jpg",
-    type: "image/jpeg",
-  };
+  // WebP so the preview and every later render are WebP; JPEG only where the
+  // browser cannot encode WebP (the server still makes WebP display copies).
+  const webp = canvas.toDataURL("image/webp", QUALITY);
+  return webp.startsWith("data:image/webp")
+    ? { dataUrl: webp, name: file.name.replace(/\.[^.]+$/, "") + ".webp", type: "image/webp" }
+    : { dataUrl: canvas.toDataURL("image/jpeg", QUALITY), name: file.name.replace(/\.[^.]+$/, "") + ".jpg", type: "image/jpeg" };
 }
 
-/** Turns a photo a quarter turn (clockwise by default), for a document photographed sideways. Returns a new JPEG. */
+/** Turns a photo a quarter turn (clockwise by default), for a document photographed sideways. Returns a new WebP. */
 export async function rotateImage(dataUrl: string, name: string, clockwise = true): Promise<CompressedImage> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -67,5 +68,8 @@ export async function rotateImage(dataUrl: string, name: string, clockwise = tru
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate(((clockwise ? 90 : -90) * Math.PI) / 180);
   ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-  return { dataUrl: canvas.toDataURL("image/jpeg", QUALITY), name: name.replace(/\.[^.]+$/, "") + ".jpg", type: "image/jpeg" };
+  const webp = canvas.toDataURL("image/webp", QUALITY);
+  return webp.startsWith("data:image/webp")
+    ? { dataUrl: webp, name: name.replace(/\.[^.]+$/, "") + ".webp", type: "image/webp" }
+    : { dataUrl: canvas.toDataURL("image/jpeg", QUALITY), name: name.replace(/\.[^.]+$/, "") + ".jpg", type: "image/jpeg" };
 }

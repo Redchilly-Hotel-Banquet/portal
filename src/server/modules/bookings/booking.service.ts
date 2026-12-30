@@ -1076,33 +1076,40 @@ export class BookingService {
       const rules = isPrivileged ? await configService.getCheckinRules(outletKeyOf(booking.outlet_id)) : DEFAULT_CHECKIN_RULES;
       const mustHave = (required: boolean) => !isPrivileged || required;
 
-      // Screens only hold the small WebP display copy of a document photo. When one comes back
-      // unchanged (guest reordered, or the signed-in guest's saved ID reused), recognise it and
-      // keep/copy the stored original instead of letting the display copy become the original.
+      // Screens only hold the small WebP display copy of an image (ID photo or signature).
+      // When one comes back unchanged (guest reordered, or the signed-in guest's saved ID
+      // or signature reused), recognise it and keep/copy the stored original instead of
+      // letting the display copy become the original.
       const displayCopies = new Map<string, { ref?: StoredFile; copyDataUrl?: string }>();
       const incomingWebp = incomingGuests.some((guest: any) =>
         [guest?.documentImageDataUrl, guest?.documentImage, guest?.document_image?.data_url,
+         guest?.signatureDataUrl, guest?.signature_image?.data_url,
          ...(Array.isArray(guest?.documentExtraImages) ? guest.documentExtraImages.map((image: any) => image?.dataUrl ?? image?.data_url) : [])]
-          .some((value: unknown) => typeof value === "string" && value.startsWith("data:image/webp;base64,")));
+          .some((value: unknown) => typeof value === "string" && value.startsWith("data:image/webp;base64,")))
+        || [checkinData.digitalSignature, checkinData.signatureDataUrl]
+          .some((value: unknown) => typeof value === "string" && value.startsWith("data:image/webp;base64,"));
       if (incomingWebp) {
         for (const previous of previousGuests) {
-          const files = [previous?.document_image, ...(Array.isArray(previous?.document_images) ? previous.document_images : [])];
+          const files = [previous?.document_image, previous?.signature_image, ...(Array.isArray(previous?.document_images) ? previous.document_images : [])];
           for (const file of files) {
             if (!file || (!file.key && !file.data_url)) continue;
             for (const hash of await displayCopyHashes(file)) displayCopies.set(hash, { ref: file });
           }
+        }
+        const bookingSignature = previousDetails.signature as StoredFile | undefined;
+        if (bookingSignature && (bookingSignature.key || bookingSignature.data_url)) {
+          for (const hash of await displayCopyHashes(bookingSignature)) displayCopies.set(hash, { ref: bookingSignature });
         }
         if (account?.id) {
           const saved = (await db.collection("portal_users").findOne(
             { _id: toObjectId(account.id) as any },
             { projection: { "saved_id.document_image_key": 1, "saved_id.document_image": 1 } },
           ))?.saved_id;
-          const savedFile: StoredFile | null = saved?.document_image_key
-            ? { key: saved.document_image_key }
-            : saved?.document_image
-              ? { data_url: unseal(saved.document_image) ?? undefined }
-              : null;
-          if (savedFile) {
+          const savedFiles: StoredFile[] = [
+            saved?.document_image_key ? { key: saved.document_image_key } : saved?.document_image ? { data_url: unseal(saved.document_image) ?? undefined } : null,
+            saved?.signature_key ? { key: saved.signature_key } : saved?.signature ? { data_url: unseal(saved.signature) ?? undefined } : null,
+          ].filter(Boolean) as StoredFile[];
+          for (const savedFile of savedFiles) {
             const original = await storedFileBytes(savedFile);
             if (original) {
               const copyDataUrl = `data:${original.contentType};base64,${original.bytes.toString("base64")}`;
@@ -1202,18 +1209,23 @@ export class BookingService {
           const incomingSignature = sanitiseDataUrl(
             guest?.signatureDataUrl ?? guest?.signature_image?.data_url,
           );
-          const signaturePayload = incomingSignature
-            ? {
-                data_url: incomingSignature,
-                file_name: normaliseString(
-                  guest?.signatureFileName ?? guest?.signature_image?.file_name,
-                ),
-                mime_type: normaliseString(
-                  guest?.signatureFileType ?? guest?.signature_image?.mime_type,
-                ),
-                uploaded_at: new Date().toISOString(),
-              }
-            : (existingGuest?.signature_image ?? null);
+          const recognisedSignature = recognisedDisplayCopy(incomingSignature);
+          const signaturePayload = recognisedSignature?.ref
+            ? recognisedSignature.ref
+            : incomingSignature
+              ? {
+                  data_url: recognisedSignature?.copyDataUrl ?? incomingSignature,
+                  file_name: normaliseString(
+                    guest?.signatureFileName ?? guest?.signature_image?.file_name,
+                  ),
+                  mime_type: recognisedSignature?.copyDataUrl
+                    ? undefined
+                    : normaliseString(
+                        guest?.signatureFileType ?? guest?.signature_image?.mime_type,
+                      ),
+                  uploaded_at: new Date().toISOString(),
+                }
+              : (existingGuest?.signature_image ?? null);
 
           if (!isPrivileged && !signaturePayload) {
             throw new HttpError(
@@ -1436,17 +1448,20 @@ export class BookingService {
       const signatureRaw = sanitiseDataUrl(
         checkinData.digitalSignature ?? checkinData.signatureDataUrl,
       );
+      const recognisedBookingSignature = recognisedDisplayCopy(signatureRaw);
       const signaturePayload = await persistBookingFile(
         booking,
         signatureFileStem("booking"),
-        signatureRaw
-          ? {
-              data_url: signatureRaw,
-              file_name: normaliseString(checkinData.digitalSignatureName),
-              mime_type: normaliseString(checkinData.digitalSignatureType),
-              uploaded_at: nowIso,
-            }
-          : ((previousDetails.signature as Record<string, any>) ?? null),
+        recognisedBookingSignature?.ref
+          ? recognisedBookingSignature.ref
+          : signatureRaw
+            ? {
+                data_url: recognisedBookingSignature?.copyDataUrl ?? signatureRaw,
+                file_name: normaliseString(checkinData.digitalSignatureName),
+                mime_type: recognisedBookingSignature?.copyDataUrl ? undefined : normaliseString(checkinData.digitalSignatureType),
+                uploaded_at: nowIso,
+              }
+            : ((previousDetails.signature as Record<string, any>) ?? null),
       );
       // Older screens read one booking-level signature; keep it in step with the first guest's.
       const primarySignature = storedGuests[0]?.signature_image ?? signaturePayload;

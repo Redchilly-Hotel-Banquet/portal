@@ -86,7 +86,7 @@ export function QrDialog({ room, outletKey, onClose }: Props) {
           </Button>
           <Button onClick={() => room && image && downloadDataUrl(image, qrFileName(room, outletKey))} disabled={!image}>
             <Download strokeWidth={1.75} aria-hidden />
-            Download PNG
+            Download WebP
           </Button>
         </div>
       </DialogContent>

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 const HEIGHT = 200;
 
 type Props = {
-  /** Current signature as a PNG data URL ("" when empty). */
+  /** Current signature as a WebP data URL ("" when empty). */
   value: string;
   /** Signature stored on the server, offered as a one-click restore. */
   savedValue?: string;
@@ -49,7 +49,10 @@ export function SignaturePad({ value, savedValue, hint = "Ask the guest to sign 
   const capture = () => {
     const pad = padRef.current;
     if (!pad) return;
-    const next = pad.isEmpty() ? "" : pad.toDataURL("image/png");
+    // WebP so every render is WebP; a browser that cannot encode it falls back to PNG,
+    // and the server still hands screens a WebP display copy either way.
+    const drawn = pad.isEmpty() ? "" : pad.toDataURL("image/webp", 1);
+    const next = drawn && !drawn.startsWith("data:image/webp") ? pad.toDataURL("image/png") : drawn;
     lastEmitted.current = next;
     onChange(next);
   };

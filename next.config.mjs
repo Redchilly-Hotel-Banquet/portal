@@ -12,6 +12,8 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: ["mongodb", "exceljs", "sharp"],
+  // Every optimised image (the logo everywhere it appears) renders as WebP.
+  images: { formats: ["image/webp"] },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

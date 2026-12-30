@@ -2,7 +2,7 @@ import { mongoConnection } from "../../mongo";
 import { HttpError } from "../../httpError";
 import { normalizeDocument } from "../../utils/normalizers";
 import { stringifyId, toObjectId } from "../../utils/objectId";
-import { parseImageDataUrl, r2 } from "../../storage/r2";
+import { ensureMenuImageWebp, removeMenuImage, storeMenuImage } from "../../storage/menu-image";
 import type { AuthenticatedUser } from "../../session";
 import { assertAdmin, assertOutlet, isAdmin, outletFilter } from "../../utils/access";
 import { ObjectId } from "mongodb";
@@ -78,16 +78,10 @@ const sanitise = (data: Record<string, unknown>, requireCore: boolean) => {
 };
 
 /**
- * Menu photos live in R2 under Menu/<item id>-<timestamp>.<ext> and the item stores the public URL.
- * Pasted http(s) URLs are kept as given. The timestamp makes a replaced photo a new URL, so caches never serve the old one.
+ * Menu photos live in R2 under Menu/<item id>-<timestamp>.<ext>; the item renders the
+ * WebP display copies (see storage/menu-image). Pasted http(s) URLs are kept as given.
+ * The timestamp makes a replaced photo a new URL, so caches never serve the old one.
  */
-const storeImage = async (itemId: Id, value: string): Promise<string> => {
-  if (!value.startsWith("data:")) return value;
-  const { mimeType, extension, bytes } = parseImageDataUrl(value);
-  const key = `Menu/${String(itemId)}-${Date.now()}.${extension}`;
-  await r2.put(key, bytes, mimeType);
-  return r2.publicUrl(key);
-};
 
 const present = (doc: Record<string, unknown>, names: Map<string, string>) => {
   const item = normalizeDocument(doc) as Record<string, unknown>;
@@ -105,6 +99,12 @@ export const menuAdminService = {
     switch (request.action) {
       case "list": {
         const docs = await collection.find(outletFilter(user)).sort({ created_at: -1 }).toArray();
+        // Photos stored before WebP convert on first read; the original stays untouched.
+        await Promise.all(docs.map(async (doc) => {
+          if (await ensureMenuImageWebp(doc as Record<string, any>)) {
+            await collection.updateOne({ _id: doc._id }, { $set: { image_url: doc.image_url, image_high_url: doc.image_high_url, image_original_url: doc.image_original_url } });
+          }
+        }));
         const names = await categoryNames(mongoConnection.getDb());
         const items = docs.map((doc) => present(doc, names));
         return { items, page: 1, pageSize: items.length, total: items.length, totalPages: 1 };
@@ -115,7 +115,7 @@ export const menuAdminService = {
         assertOutlet(user, data.outlet_id);
         const now = new Date();
         const _id = new ObjectId();
-        if (typeof data.image_url === "string") data.image_url = await storeImage(_id, data.image_url);
+        if (typeof data.image_url === "string") Object.assign(data, await storeMenuImage(String(_id), data.image_url));
         const doc = { _id, is_available: true, is_veg: true, ...data, created_at: now, updated_at: now };
         const result = await collection.insertOne(doc);
         return present({ _id: result.insertedId, ...doc }, await categoryNames(mongoConnection.getDb()));
@@ -135,11 +135,10 @@ export const menuAdminService = {
         }
         const data = sanitise(request.data ?? {}, false);
         if (data.outlet_id !== undefined) assertOutlet(user, data.outlet_id);
-        if (typeof data.image_url === "string") data.image_url = await storeImage(id, data.image_url);
+        if (typeof data.image_url === "string") Object.assign(data, await storeMenuImage(String(id), data.image_url));
         await collection.updateOne({ _id: id }, { $set: { ...data, updated_at: new Date() } });
         if (typeof data.image_url === "string" && data.image_url !== existing.image_url) {
-          const previous = r2.keyFromPublicUrl(existing.image_url);
-          if (previous) await r2.remove(previous);
+          await removeMenuImage(existing as Record<string, any>);
         }
         return { success: true };
       }
@@ -150,8 +149,7 @@ export const menuAdminService = {
         if (target) assertOutlet(user, target.outlet_id);
         const removed = await collection.findOneAndDelete({ _id: resolveId(request.id) });
         if (!removed) throw new HttpError(404, "Menu item not found");
-        const previous = r2.keyFromPublicUrl(removed.image_url);
-        if (previous) await r2.remove(previous);
+        await removeMenuImage(removed as Record<string, any>);
         return { success: true };
       }
       default:

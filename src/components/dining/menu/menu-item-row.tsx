@@ -18,13 +18,15 @@ interface MenuItemRowProps {
   onDec: () => void;
 }
 
-function Thumbnail({ src, alt }: { src: string; alt: string }) {
+function Thumbnail({ src, highSrc, alt }: { src: string; highSrc?: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
+      srcSet={highSrc ? `${src} 480w, ${highSrc} 1280w` : undefined}
+      sizes="96px"
       alt={alt}
       loading="lazy"
       draggable={false}
@@ -74,7 +76,7 @@ export function MenuItemRow({ item, quantity, canOrder, onAdd, onInc, onDec }: M
           )}
         </div>
       </div>
-      {item.image_url && <Thumbnail src={item.image_url} alt={name} />}
+      {item.image_url && <Thumbnail src={item.image_url} highSrc={item.image_high_url} alt={name} />}
     </li>
   );
 }

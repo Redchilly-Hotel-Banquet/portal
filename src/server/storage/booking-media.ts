@@ -1,17 +1,18 @@
 import { createHash } from "crypto";
 import { ObjectId } from "mongodb";
 import { parseImageDataUrl, r2 } from "./r2";
-import { makeWebpVariants, webpKey, webpKeys, type WebpVariant } from "./webp";
+import { makeWebpVariants, webpDataUrl, webpKey, webpKeys, webpKindOf, type WebpKind, type WebpVariant } from "./webp";
 
 /**
  * Bucket layout for check-in files:
  *   Bookings/<YYYY-MM-DD the booking was created>/<booking id>/<file>
  * Mongo keeps only the reference ({ key, file_name, mime_type, uploaded_at }), never the image.
  *
- * Identity-document photos also get two WebP display copies beside the original
- * (<stem>-low.webp / <stem>-high.webp). Screens are handed the low copy, the enlarged
- * view the high copy, and the original is only ever served as an explicit download to
- * staff. Nothing here is public: files are read through the server, never by URL.
+ * Every image (identity-document photos and signatures alike) also gets two WebP
+ * display copies beside the original (<stem>-low.webp / <stem>-high.webp). Screens
+ * are handed the low copy, the enlarged view the high copy, and the original is only
+ * ever served as an explicit download to staff. Nothing here is public: files are
+ * read through the server, never by URL.
  */
 export type StoredFile = {
   key?: string;
@@ -47,8 +48,8 @@ export const signatureFileStem = (guestIndex: number | "booking") =>
   guestIndex === "booking" ? "signature-booking" : `signature-guest-${guestIndex + 1}`;
 
 /** Stores both WebP display copies for an original already in (or about to enter) the bucket. */
-export const storeWebpVariants = async (originalKey: string, bytes: Buffer): Promise<void> => {
-  const variants = await makeWebpVariants(bytes);
+export const storeWebpVariants = async (originalKey: string, bytes: Buffer, kind: WebpKind = webpKindOf(originalKey)): Promise<void> => {
+  const variants = await makeWebpVariants(bytes, kind);
   await Promise.all([
     r2.put(webpKey(originalKey, "low"), variants.low, "image/webp"),
     r2.put(webpKey(originalKey, "high"), variants.high, "image/webp"),
@@ -63,13 +64,13 @@ export const removeStoredFile = async (key: string): Promise<void> => {
 /**
  * Returns the reference to keep in Mongo. An inline data URL (new upload, or a record saved before
  * R2) is uploaded first; an existing reference is passed through untouched.
- * Document photos additionally get their WebP display copies at upload time.
+ * WebP display copies are stored at upload time, beside the untouched original.
  */
 export const persistBookingFile = async (
   booking: BookingLike,
   stem: string,
   file: StoredFile | null | undefined,
-  options: { document?: boolean } = {},
+  _options: { document?: boolean } = {},
 ): Promise<StoredFile | null> => {
   if (!file) return null;
   const { data_url, webp_display: _display, ...ref } = file;
@@ -78,10 +79,8 @@ export const persistBookingFile = async (
   const { mimeType, extension, bytes } = parseImageDataUrl(data_url);
   const key = `${bookingFolder(booking)}/${stem}.${extension}`;
   await r2.put(key, bytes, mimeType);
-  if (options.document) {
-    // A display copy must never fail the check-in; it is rebuilt lazily when first shown.
-    await storeWebpVariants(key, bytes).catch((error) => console.error("[webp] could not store display copies", key, error));
-  }
+  // A display copy must never fail the check-in; it is rebuilt lazily when first shown.
+  await storeWebpVariants(key, bytes, webpKindOf(stem)).catch((error) => console.error("[webp] could not store display copies", key, error));
   // A different format or document type changes the key; drop the file it replaces, display copies included.
   if (ref.key && ref.key !== key) await removeStoredFile(ref.key);
   return { ...ref, key, mime_type: ref.mime_type || mimeType, uploaded_at: ref.uploaded_at ?? new Date().toISOString() };
@@ -103,10 +102,10 @@ export const storedFileBytes = async (file: StoredFile | null | undefined): Prom
 };
 
 /**
- * One WebP display copy of a document photo, converting and storing both copies first
- * when they do not exist yet (photos uploaded before WebP). Null when the original is gone.
+ * One WebP display copy of a stored image, converting and storing both copies first
+ * when they do not exist yet (images uploaded before WebP). Null when the original is gone.
  */
-export const documentWebp = async (file: StoredFile | null | undefined, variant: WebpVariant): Promise<Buffer | null> => {
+export const documentWebp = async (file: StoredFile | null | undefined, variant: WebpVariant, kind: WebpKind = webpKindOf(file?.key)): Promise<Buffer | null> => {
   if (!file) return null;
   if (file.key) {
     const existing = await r2.getBytes(webpKey(file.key, variant));
@@ -114,7 +113,7 @@ export const documentWebp = async (file: StoredFile | null | undefined, variant:
   }
   const original = await storedFileBytes(file);
   if (!original) return null;
-  const variants = await makeWebpVariants(original.bytes);
+  const variants = await makeWebpVariants(original.bytes, kind);
   if (file.key) {
     await Promise.all([
       r2.put(webpKey(file.key, "low"), variants.low, "image/webp"),
@@ -131,13 +130,13 @@ const hydrateFile = async (file: StoredFile | null | undefined) => {
 };
 
 /**
- * Document photos are handed to screens as the low WebP copy. If conversion fails for any
- * reason the original is shown instead, so a photo is never hidden by this optimisation.
+ * Images are handed to screens as the low WebP copy. If conversion fails for any
+ * reason the original is shown instead, so an image is never hidden by this optimisation.
  */
-const hydrateDocumentFile = async (file: StoredFile | null | undefined) => {
+const hydrateDocumentFile = async (file: StoredFile | null | undefined, kind: WebpKind = webpKindOf(file?.key)) => {
   if (!file || (!file.key && !file.data_url)) return file;
   try {
-    const low = await documentWebp(file, "low");
+    const low = await documentWebp(file, "low", kind);
     if (low) return { ...file, data_url: `data:image/webp;base64,${low.toString("base64")}`, webp_display: true };
   } catch (error) {
     console.error("[webp] could not make display copy", file.key, error);
@@ -146,19 +145,23 @@ const hydrateDocumentFile = async (file: StoredFile | null | undefined) => {
 };
 
 /**
- * Hashes of a document photo's display copies. Screens only ever hold a display copy, so when
+ * Hashes of an image's display copies. Screens only ever hold a display copy, so when
  * one is sent back unchanged (guest reordered, saved ID reused) it is recognised here and the
  * stored original is kept instead of the small copy quietly becoming the new original.
  */
 export const displayCopyHashes = async (file: StoredFile | null | undefined): Promise<string[]> => {
   if (!file || (!file.key && !file.data_url)) return [];
   const hashes: string[] = [];
-  for (const variant of ["low", "high"] as WebpVariant[]) {
-    try {
-      const bytes = await documentWebp(file, variant);
-      if (bytes) hashes.push(createHash("sha256").update(bytes).digest("hex"));
-    } catch (error) {
-      console.error("[webp] could not hash display copy", file.key, error);
+  // Both kinds: a legacy inline signature has no key to infer its kind from, and the
+  // screen may hold either copy. Stored copies are the same file either way.
+  for (const kind of ["photo", "signature"] as WebpKind[]) {
+    for (const variant of ["low", "high"] as WebpVariant[]) {
+      try {
+        const bytes = await documentWebp(file, variant, kind);
+        if (bytes) hashes.push(createHash("sha256").update(bytes).digest("hex"));
+      } catch (error) {
+        console.error("[webp] could not hash display copy", file.key, error);
+      }
     }
   }
   return hashes;
@@ -174,7 +177,22 @@ export const imageDataUrlHash = (dataUrl: string): string | null => {
   }
 };
 
-/** Puts the images back inline so screens and invoices keep working unchanged; document photos as low WebP. */
+/**
+ * The staff signature stamped on a booking is an inline data URL (drawn as PNG before
+ * WebP). Screens and the printed invoice get its lossless WebP copy instead.
+ */
+const hydrateStaffSignature = async (staff: any) => {
+  if (!staff?.data_url || typeof staff.data_url !== "string" || staff.data_url.startsWith("data:image/webp")) return staff;
+  try {
+    const { bytes } = parseImageDataUrl(staff.data_url);
+    return { ...staff, data_url: await webpDataUrl(bytes, "signature", "high") };
+  } catch (error) {
+    console.error("[webp] could not convert staff signature", error);
+    return staff;
+  }
+};
+
+/** Puts the images back inline so screens and invoices keep working unchanged; every image as low WebP. */
 export const hydrateCheckinDetails = async <T>(details: T): Promise<T> => {
   if (!details || typeof details !== "object") return details;
   const source = details as Record<string, any>;
@@ -184,11 +202,11 @@ export const hydrateCheckinDetails = async <T>(details: T): Promise<T> => {
           ...guest,
           document_image: await hydrateDocumentFile(guest?.document_image),
           document_images: Array.isArray(guest?.document_images) ? await Promise.all(guest.document_images.map((file: any) => hydrateDocumentFile(file))) : guest?.document_images,
-          signature_image: await hydrateFile(guest?.signature_image),
+          signature_image: await hydrateDocumentFile(guest?.signature_image, "signature"),
         })),
       )
     : source.guests;
-  return { ...source, guests, signature: await hydrateFile(source.signature) } as T;
+  return { ...source, guests, signature: await hydrateDocumentFile(source.signature, "signature"), staff_signature: await hydrateStaffSignature(source.staff_signature) } as T;
 };
 
 export const hasStoredFile = (file: StoredFile | null | undefined) => Boolean(file?.key || file?.data_url);

@@ -205,7 +205,7 @@ async function banner(data: Row): Promise<Blob> {
   context.font = "26px sans-serif"; context.fillText(`Order: ${data.orderId}`, 450, 850, 800);
   context.fillText(data.customerName || "Thank you for your order", 450, 905, 800);
   context.fillText(`Valid until ${date(data.expiresAt)}`, 450, 960, 800);
-  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Unable to create image")), "image/png"));
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Unable to create image")), "image/webp", 1));
 }
 /** What a reward's QR is shared with: the sharing message from Settings, filled in for this reward. */
 const shareText = (row: Row, link: string, settings: Row) =>
@@ -218,10 +218,18 @@ function RewardShare({ row, link, settings }: { row: Row; link: string; settings
     setWorking(true);
     try {
       const QRCode = (await import("qrcode")).default;
-      const qrImage = await QRCode.toDataURL(link, { margin: 1, width: 560, color: { dark: "#5d070c", light: "#fff9ef" } });
+      const qrImage = await QRCode.toDataURL(link, { type: "image/webp", margin: 1, width: 560, color: { dark: "#5d070c", light: "#fff9ef" } });
       const blob = await banner({ ...row, qrImage });
-      const file = new File([blob], `reward-${row.orderId || "qr"}.png`, { type: "image/png" });
-      if (action === "copy") { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); toast.success("Image copied"); }
+      const file = new File([blob], `reward-${row.orderId || "qr"}.webp`, { type: blob.type || "image/webp" });
+      if (action === "copy") {
+        // Clipboards only guarantee PNG; convert just for the copy, renders stay WebP.
+        const png = blob.type === "image/png" ? blob : await createImageBitmap(blob).then(async (bitmap) => {
+          const canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
+          canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+          return new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Unable to copy image")), "image/png"));
+        });
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]); toast.success("Image copied");
+      }
       else if (action === "share" && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Red Chilly reward", text: shareText(row, link, settings) });
       else { if (action === "share") toast.info("Sharing isn't available in this browser, so the image was downloaded."); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
     } catch (err) { if ((err as Error).name !== "AbortError") toast.error((err as Error).message); } finally { setWorking(false); }

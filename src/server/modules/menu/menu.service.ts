@@ -4,6 +4,7 @@ import { mongoConnection } from "../../mongo";
 import { stringifyId, toObjectId } from "../../utils/objectId";
 import { normalizeDocument } from "../../utils/normalizers";
 import { GetMenuRequest, GetMenuResponse, MenuCategory, MenuItem } from "./menu.types";
+import { ensureMenuImageWebp } from "../../storage/menu-image";
 
 const normalizeMenuCategory = (doc: any): MenuCategory => {
   const base = normalizeDocument<MenuCategory>(doc) ?? { id: "" };
@@ -53,6 +54,12 @@ export class MenuService {
     }
 
     const items = await itemsCollection.find(itemsQuery).toArray();
+    // Photos stored before WebP convert on first read; the original stays untouched.
+    await Promise.all(items.map(async (doc) => {
+      if (await ensureMenuImageWebp(doc as Record<string, any>)) {
+        await itemsCollection.updateOne({ _id: doc._id }, { $set: { image_url: doc.image_url, image_high_url: doc.image_high_url, image_original_url: doc.image_original_url } });
+      }
+    }));
     const names = await categoryNames(db);
     const normalizedItems = items
       .map((doc) => normalizeMenuItem(doc, names))

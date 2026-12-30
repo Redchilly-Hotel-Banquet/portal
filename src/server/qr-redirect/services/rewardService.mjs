@@ -77,6 +77,7 @@ export async function createRewardQrRecord({
   const publicBaseUrl = (settings.publicBaseUrl || getRewardPublicBaseUrl(baseUrl)).replace(/\/+$/, '')
   const verifyUrl = `${publicBaseUrl}/reward/verify?code=${encodeURIComponent(code)}`
   const qrImage = await QRCode.toDataURL(verifyUrl, {
+    type: 'image/webp',
     margin: 1,
     width: 320,
     color: {
