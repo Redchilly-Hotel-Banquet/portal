@@ -22,28 +22,52 @@ export function OrderAlertsPanel() {
   const canEdit = getAdminOutlets().includes("all");
   const [numbers, setNumbers] = useState<string[]>([]);
   const [template, setTemplate] = useState("");
-  const [enabled, setEnabled] = useState(true);
+  const [kitchenEnabled, setKitchenEnabled] = useState(true);
+  const [welcomeEnabled, setWelcomeEnabled] = useState(true);
 
   const query = useQuery({
     queryKey: KEY,
-    queryFn: () => apiPost<{ order_alert_numbers?: string[]; order_alert_template?: string; whatsapp_enabled?: boolean }>("/admin/config", { action: "get" }, true),
-    select: (data) => ({ numbers: data?.order_alert_numbers ?? [], template: data?.order_alert_template ?? "", enabled: data?.whatsapp_enabled !== false }),
+    queryFn: () =>
+      apiPost<{ order_alert_numbers?: string[]; order_alert_template?: string; kitchen_alerts_enabled?: boolean; welcome_message_enabled?: boolean; whatsapp_enabled?: boolean }>("/admin/config", { action: "get" }, true),
+    select: (data) => ({
+      numbers: data?.order_alert_numbers ?? [],
+      template: data?.order_alert_template ?? "",
+      // Saved before the two switches were separated: the old single switch is the kitchen one.
+      kitchenEnabled: (data?.kitchen_alerts_enabled ?? data?.whatsapp_enabled) !== false,
+      // The booking welcome button stays on unless it was switched off on its own.
+      welcomeEnabled: data?.welcome_message_enabled !== false,
+    }),
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
     if (query.data) {
       setNumbers(query.data.numbers);
       setTemplate(query.data.template);
-      setEnabled(query.data.enabled);
+      setKitchenEnabled(query.data.kitchenEnabled);
+      setWelcomeEnabled(query.data.welcomeEnabled);
     }
   }, [query.data]);
 
   const save = useMutation({
-    mutationFn: () => apiPost("/admin/config", { action: "update_order_alerts", order_alert_numbers: numbers.filter((n) => n.trim()), order_alert_template: template.trim() === DEFAULT_ORDER_ALERT_TEMPLATE ? "" : template, whatsapp_enabled: enabled }, true),
+    mutationFn: () =>
+      apiPost(
+        "/admin/config",
+        {
+          action: "update_order_alerts",
+          order_alert_numbers: numbers.filter((n) => n.trim()),
+          order_alert_template: template.trim() === DEFAULT_ORDER_ALERT_TEMPLATE ? "" : template,
+          kitchen_alerts_enabled: kitchenEnabled,
+          welcome_message_enabled: welcomeEnabled,
+          // Older app versions read this name for the kitchen switch.
+          whatsapp_enabled: kitchenEnabled,
+        },
+        true,
+      ),
     onSuccess: () => {
       toast.success("Order alerts saved");
       void queryClient.invalidateQueries({ queryKey: KEY });
       void queryClient.invalidateQueries({ queryKey: ["whatsapp-enabled"] });
+      void queryClient.invalidateQueries({ queryKey: ["welcome-message-enabled"] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save the numbers"),
   });
@@ -53,7 +77,8 @@ export function OrderAlertsPanel() {
 
   const problem = numbers.map((n) => optionalPhoneError(n)).find(Boolean) ?? "";
   const dirty =
-    enabled !== (query.data?.enabled ?? true) ||
+    kitchenEnabled !== (query.data?.kitchenEnabled ?? true) ||
+    welcomeEnabled !== (query.data?.welcomeEnabled ?? true) ||
     JSON.stringify(numbers.filter((n) => n.trim())) !== JSON.stringify(query.data?.numbers ?? []) ||
     (template.trim() === DEFAULT_ORDER_ALERT_TEMPLATE ? "" : template.trim()) !== (query.data?.template ?? "").trim();
   const preview = renderTemplate(template.trim() || DEFAULT_ORDER_ALERT_TEMPLATE, {
@@ -81,16 +106,29 @@ export function OrderAlertsPanel() {
       </div>
       <section className="flex items-center justify-between gap-4 rounded-md border border-border bg-card p-5">
         <div>
-          <h3 className="text-base font-medium">WhatsApp messages</h3>
+          <h3 className="text-base font-medium">Kitchen order alerts on WhatsApp</h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            {enabled
-              ? "On. Kitchen alerts are sent, and the WhatsApp buttons for guest stay details are shown."
-              : "Off. No kitchen alerts are sent and the guest WhatsApp buttons are disabled, on the website and in the app."}
+            {kitchenEnabled
+              ? "On — a new guest order from a room or table is sent on WhatsApp to the kitchen numbers below."
+              : "Off — new orders are not sent to the kitchen on WhatsApp. The booking welcome message below stays as it is."}
           </p>
         </div>
-        <Switch checked={enabled} disabled={!canEdit} onCheckedChange={setEnabled} aria-label="Send WhatsApp messages" />
+        <Switch checked={kitchenEnabled} disabled={!canEdit} onCheckedChange={setKitchenEnabled} aria-label="Send kitchen order alerts on WhatsApp" />
+      </section>
+      <section className="flex items-center justify-between gap-4 rounded-md border border-border bg-card p-5">
+        <div>
+          <h3 className="text-base font-medium">Booking welcome message on WhatsApp</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {welcomeEnabled
+              ? "On — reception can send the guest welcome message (check-in ID and Wi-Fi) from the WhatsApp button on a booking. Turning kitchen alerts off does not turn this off."
+              : "Off — the WhatsApp button on bookings is disabled, so reception cannot send the welcome message. Kitchen order alerts above are not affected."}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">The welcome message wording is under Branch details → WhatsApp message.</p>
+        </div>
+        <Switch checked={welcomeEnabled} disabled={!canEdit} onCheckedChange={setWelcomeEnabled} aria-label="Show the WhatsApp welcome message button on bookings" />
       </section>
       <section className="space-y-3 rounded-md border border-border bg-card p-5">
+        <h3 className="text-base font-medium">Kitchen WhatsApp numbers</h3>
         {numbers.length === 0 ? <p className="text-sm text-muted-foreground">No numbers yet, so no alerts are sent.</p> : null}
         {numbers.map((number, index) => (
           <div key={index} className="flex items-center gap-2">
@@ -121,7 +159,7 @@ export function OrderAlertsPanel() {
       </section>
       <section className="space-y-4 rounded-md border border-border bg-card p-5">
         <div>
-          <h3 className="text-base font-medium">Message wording</h3>
+          <h3 className="text-base font-medium">Kitchen alert message wording</h3>
           <p className="mt-1 text-xs text-muted-foreground">Leave as it is to use the standard message. A line whose details are empty is left out.</p>
         </div>
         <Textarea id="alert-template" rows={9} disabled={!canEdit} value={template || DEFAULT_ORDER_ALERT_TEMPLATE} onChange={(e) => setTemplate(e.target.value)} className="font-mono text-xs" />
@@ -141,7 +179,7 @@ export function OrderAlertsPanel() {
       </section>
       {canEdit ? (
         <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 border-t bg-background px-1 py-3">
-          <Button type="button" variant="ghost" disabled={!dirty || save.isPending} onClick={() => { setNumbers(query.data?.numbers ?? []); setTemplate(query.data?.template ?? ""); setEnabled(query.data?.enabled ?? true); }}>Discard changes</Button>
+          <Button type="button" variant="ghost" disabled={!dirty || save.isPending} onClick={() => { setNumbers(query.data?.numbers ?? []); setTemplate(query.data?.template ?? ""); setKitchenEnabled(query.data?.kitchenEnabled ?? true); setWelcomeEnabled(query.data?.welcomeEnabled ?? true); }}>Discard changes</Button>
           <Button type="submit" disabled={!dirty || save.isPending || Boolean(problem)}>
             {save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : null}
             Save

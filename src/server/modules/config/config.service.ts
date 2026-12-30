@@ -26,7 +26,11 @@ type ConfigRequest = {
   order_alert_numbers?: unknown;
   /** update_order_alerts: the message wording; blank means the standard wording. */
   order_alert_template?: unknown;
-  /** update_order_alerts: false stops every WhatsApp message the system sends or offers. */
+  /** update_order_alerts: false stops kitchen order alerts on WhatsApp. Nothing else. */
+  kitchen_alerts_enabled?: unknown;
+  /** update_order_alerts: false disables the WhatsApp welcome-message button on bookings. Nothing else. */
+  welcome_message_enabled?: unknown;
+  /** Older name for kitchen_alerts_enabled, still accepted from older app versions. */
   whatsapp_enabled?: unknown;
   document_types?: unknown;
   invoice_setting_sets?: unknown;
@@ -74,13 +78,17 @@ export const configService = {
   },
 
   /** WhatsApp numbers (as "+<code><number>") and message wording for orders that do not come from the admin portal. */
-  async getOrderAlerts(): Promise<{ numbers: string[]; template: string; enabled: boolean }> {
+  async getOrderAlerts(): Promise<{ numbers: string[]; template: string; enabled: boolean; welcomeEnabled: boolean }> {
     const doc = await mongoConnection.getDb().collection(COLLECTION).findOne({ _id: ORDER_ALERTS_KEY as any });
     return {
       numbers: Array.isArray(doc?.numbers) ? doc.numbers.filter((n: unknown): n is string => typeof n === "string") : [],
       template: typeof doc?.template === "string" ? doc.template : "",
-      // The master switch for WhatsApp messages; on unless an administrator turned it off.
+      // Kitchen order alerts only. Documents saved before the switches were separated
+      // hold just this one, so it keeps whatever the old single switch was set to.
       enabled: doc?.enabled !== false,
+      // The booking welcome-message button has its own switch and stays on unless
+      // an administrator turned that one off; the kitchen switch never affects it.
+      welcomeEnabled: doc?.welcome_enabled !== false,
     };
   },
 
@@ -132,11 +140,20 @@ export const configService = {
       }
       if (numbers.length > MAX_ALERT_NUMBERS) throw new HttpError(400, `Add at most ${MAX_ALERT_NUMBERS} numbers.`);
       const template = typeof request.order_alert_template === "string" ? request.order_alert_template.trim().slice(0, 2000) : "";
+      // A switch the request does not mention keeps its saved value, so an older
+      // app version saving the numbers cannot flip the other switch.
+      const saved = await mongoConnection.getDb().collection(COLLECTION).findOne({ _id: ORDER_ALERTS_KEY as any });
+      const kitchenEnabled = (request.kitchen_alerts_enabled ?? request.whatsapp_enabled ?? saved?.enabled) !== false;
+      const welcomeEnabled = (request.welcome_message_enabled ?? saved?.welcome_enabled) !== false;
       await mongoConnection
         .getDb()
         .collection(COLLECTION)
-        .updateOne({ _id: ORDER_ALERTS_KEY as any }, { $set: { numbers, template, enabled: request.whatsapp_enabled !== false, updated_at: new Date(), updated_by: toObjectId(user.id) ?? user.id } }, { upsert: true });
-      return { order_alert_numbers: numbers, order_alert_template: template, whatsapp_enabled: request.whatsapp_enabled !== false };
+        .updateOne(
+          { _id: ORDER_ALERTS_KEY as any },
+          { $set: { numbers, template, enabled: kitchenEnabled, welcome_enabled: welcomeEnabled, updated_at: new Date(), updated_by: toObjectId(user.id) ?? user.id } },
+          { upsert: true },
+        );
+      return { order_alert_numbers: numbers, order_alert_template: template, kitchen_alerts_enabled: kitchenEnabled, welcome_message_enabled: welcomeEnabled, whatsapp_enabled: kitchenEnabled };
     }
     if (request?.action === "update_document_types") {
       if (!user.roles.includes("admin")) throw new HttpError(403, "Only an administrator can change these settings.");
@@ -164,6 +181,6 @@ export const configService = {
         .updateOne({ _id: VARIABLES_KEY as any }, { $set: { variables: variables.map((variable) => ({ ...variable, outlets: asIds(variable.outlets) })), updated_at: new Date(), updated_by: toObjectId(user.id) ?? user.id } }, { upsert: true });
       return { template_variables: variables };
     }
-    return { checkin_rule_sets: await this.getCheckinRuleSets(), template_variables: await this.getTemplateVariables(), document_types: await this.getDocumentTypes(), invoice_setting_sets: await this.getInvoiceSettingSets("invoice"), bill_setting_sets: await this.getInvoiceSettingSets("bill"), ...(await this.getOrderAlerts().then((a) => ({ order_alert_numbers: a.numbers, order_alert_template: a.template, whatsapp_enabled: a.enabled }))) };
+    return { checkin_rule_sets: await this.getCheckinRuleSets(), template_variables: await this.getTemplateVariables(), document_types: await this.getDocumentTypes(), invoice_setting_sets: await this.getInvoiceSettingSets("invoice"), bill_setting_sets: await this.getInvoiceSettingSets("bill"), ...(await this.getOrderAlerts().then((a) => ({ order_alert_numbers: a.numbers, order_alert_template: a.template, kitchen_alerts_enabled: a.enabled, welcome_message_enabled: a.welcomeEnabled, whatsapp_enabled: a.enabled }))) };
   },
 };

@@ -104,14 +104,15 @@ export function StayMessages({
   welcome: WelcomeInfo | undefined;
   roomLevels?: Record<string, string>;
 }) {
-  // The administrator can switch WhatsApp off under Settings.
-  const whatsapp = useQuery({
-    queryKey: ["whatsapp-enabled"],
-    queryFn: () => apiPost<{ whatsapp_enabled?: boolean }>("/admin/config", { action: "get" }, true),
-    select: (data) => data?.whatsapp_enabled !== false,
+  // Only the booking welcome-message switch controls this button. The kitchen
+  // order-alert switch is separate and never turns this off.
+  const welcomeSwitch = useQuery({
+    queryKey: ["welcome-message-enabled"],
+    queryFn: () => apiPost<{ welcome_message_enabled?: boolean }>("/admin/config", { action: "get" }, true),
+    select: (data) => data?.welcome_message_enabled !== false,
     staleTime: 60_000,
   });
-  const whatsappOn = whatsapp.data !== false;
+  const welcomeOn = welcomeSwitch.data !== false;
   const recipients = recipientsOf(booking);
   const missingWifi = wifiFor(booking, welcome, roomLevels).length === 0;
 
@@ -135,14 +136,14 @@ export function StayMessages({
                   <span className="block truncate font-medium">{recipient.name}</span>
                   <span className="text-xs text-muted-foreground tabular-nums">{formatPhone(recipient.phone)}</span>
                 </span>
-                {href && !whatsappOn ? (
-                  <Button size="sm" variant="outline" disabled title="WhatsApp is switched off in Settings">
+                {href && !welcomeOn ? (
+                  <Button size="sm" variant="outline" disabled title="The booking welcome message is switched off in Settings → Configuration → Order alerts">
                     <MessageCircle className="mr-2 h-4 w-4" strokeWidth={1.75} aria-hidden />
-                    WhatsApp off
+                    Welcome message off
                   </Button>
                 ) : href ? (
                   <Button asChild size="sm" variant="outline">
-                    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Send stay details to ${recipient.name} on WhatsApp`}>
+                    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Send the welcome message with stay details to ${recipient.name} on WhatsApp`}>
                       <MessageCircle className="mr-2 h-4 w-4" strokeWidth={1.75} aria-hidden />
                       WhatsApp
                     </a>

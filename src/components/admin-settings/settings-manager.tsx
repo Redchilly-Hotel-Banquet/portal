@@ -346,7 +346,7 @@ export function SettingsManager() {
 
               </TabsContent>
               <TabsContent value="message" className="mt-0">
-              <Section title="WhatsApp welcome message" description="What reception sends a guest from the booking, with their check-in ID and Wi-Fi.">
+              <Section title="WhatsApp welcome message" description="What reception sends a guest from the WhatsApp button on a booking, with their check-in ID and Wi-Fi. That button is switched on or off under Configuration → Order alerts → Booking welcome message on WhatsApp; kitchen order alerts have their own separate switch there.">
                 <Field id="s-note" label="Welcome note" hint="Added at the end through {note}. For example breakfast timings or the front desk number.">
                   <Textarea id="s-note" rows={3} value={form.welcome_message} onChange={(e) => set("welcome_message", e.target.value)} placeholder="Breakfast 7 to 10 am. Dial 9 for the front desk. Check-out is at 11 am." />
                 </Field>

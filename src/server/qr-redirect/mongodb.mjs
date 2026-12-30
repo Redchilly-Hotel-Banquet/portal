@@ -10,7 +10,11 @@ export async function getDb() {
   const key = JSON.stringify([uri, database])
   if (!cache.has(key)) {
     const client = new MongoClient(uri, {
-      maxPoolSize: 10,
+      // Serverless: one socket per warm instance, none held idle.
+      maxPoolSize: 1,
+      minPoolSize: 0,
+      maxIdleTimeMS: 10000,
+      waitQueueTimeoutMS: 10000,
       serverSelectionTimeoutMS: 10000
     })
     cache.set(key, client.connect().catch(error => {

@@ -23,7 +23,8 @@ type AlertOrder = {
 export async function notifyNewOrder(order: AlertOrder): Promise<void> {
   try {
     const { numbers, template, enabled } = await configService.getOrderAlerts();
-    // An administrator can switch every WhatsApp message off under Settings.
+    // An administrator can switch kitchen order alerts off under Settings. That switch
+    // controls these alerts only; the booking welcome-message button is separate.
     if (!enabled || numbers.length === 0) return;
 
     const db = mongoConnection.getDb();
